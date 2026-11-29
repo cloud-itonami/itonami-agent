@@ -142,8 +142,10 @@ class Resident:
         assert body[0] == prompt and observed == history, (body, history)
         return fields[1], count + 1, {"prompt": body[0], "history": observed}
 
-    def turn(self, port, profile, session, count, prompt, history, answer, delay=0):
+    def turn(self, port, profile, session, count, prompt, history, answer, delay=0, observe=None):
         key, number, request = self.start_turn(profile, session, count, prompt, history)
+        if observe is not None:
+            observe()
         transport = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         try:
             transport.request("POST", "/fixture", json.dumps({**request, "delay_seconds": delay}))
@@ -170,19 +172,42 @@ class RusageInfoV4(ctypes.Structure):
     _fields_ = [("uuid", ctypes.c_uint8 * 16), ("counters", ctypes.c_uint64 * 35)]
 
 
-def proc_usage(pid):
-    if not hasattr(proc_usage, "read"):
+class ProcTaskInfo(ctypes.Structure):
+    # macOS sys/proc_info.h, PROC_PIDTASKINFO response.
+    _fields_ = [("virtual_size", ctypes.c_uint64), ("resident_size", ctypes.c_uint64),
+                ("times", ctypes.c_uint64 * 4), ("scheduler_counters", ctypes.c_int32 * 12)]
+
+
+class DarwinProcesses:
+    def __init__(self):
         library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-        proc_usage.read = library.proc_pid_rusage
-        proc_usage.read.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
-        proc_usage.read.restype = ctypes.c_int
-    record = RusageInfoV4()
-    if proc_usage.read(pid, 4, ctypes.byref(record)) != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error))
-    return {"rusage_resident_bytes": record.counters[6],
-            "physical_footprint_bytes": record.counters[7],
-            "lifetime_peak_footprint_bytes": record.counters[28]}
+        self.rusage = library.proc_pid_rusage
+        self.rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        self.taskinfo = library.proc_pidinfo
+        self.taskinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        self.children = library.proc_listchildpids
+        self.children.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+
+    def measure(self, pid):
+        task = ProcTaskInfo()
+        record = RusageInfoV4()
+        if (self.taskinfo(pid, 4, 0, ctypes.byref(task), ctypes.sizeof(task)) != ctypes.sizeof(task)
+                or self.rusage(pid, 4, ctypes.byref(record)) != 0):
+            error = ctypes.get_errno()
+            raise OSError(error, f"cannot sample PID {pid}: {os.strerror(error)}")
+        return {"pid": pid, "rss_bytes": task.resident_size,
+                "rusage_resident_bytes": record.counters[6], "physical_footprint_bytes": record.counters[7],
+                "lifetime_peak_footprint_bytes": record.counters[28]}
+
+    def subtree(self, root):
+        result = [root]
+        children = (ctypes.c_int * 256)()
+        for pid in result:
+            n = self.children(pid, children, ctypes.sizeof(children))
+            if not 0 <= n < len(children):
+                raise RuntimeError(f"incomplete child process census for PID {pid}")
+            result.extend(child for child in children[:n] if child and child not in result)
+        return result
 
 
 class Samples:
@@ -191,6 +216,7 @@ class Samples:
         self.provider_pid = provider_pid
         self.phase = "startup"
         self.samples = []
+        self.available = threading.Condition()
         self.error = None
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.watch)
@@ -208,39 +234,42 @@ class Samples:
     def idle(self, phase):
         self.phase = phase
         time.sleep(IDLE_SECONDS)
+        self.ensure_samples()
+
+    def ensure_samples(self):
+        phase = self.phase
+        with self.available:
+            ready = self.available.wait_for(
+                lambda: self.error or sum(s["phase"] == phase for s in self.samples) >= 2, timeout=5)
+            if self.error:
+                raise self.error
+            if not ready:
+                raise TimeoutError(f"insufficient memory samples in {phase}")
 
     def watch(self):
         root_pid = self.resident.proc.pid
         origin = time.monotonic()
         try:
+            processes = DarwinProcesses()
             while not self.stop.is_set():
                 start = time.monotonic()
                 phase = self.phase
-                rows = subprocess.check_output(["/bin/ps", "-axo", "pid=,ppid=,rss="], text=True)
-                procs = {pid: (parent, kib) for line in rows.splitlines()
-                         for pid, parent, kib in [map(int, line.split())]}
-                assert root_pid in procs and self.provider_pid in procs
-                product = {root_pid}
-                while True:
-                    subtree = product | {pid for pid, (parent, _) in procs.items() if parent in product}
-                    if subtree == product:
-                        break
-                    product = subtree
-
-                def measure(pid):
-                    return {"pid": pid, "rss_bytes": procs[pid][1] * 1024, **proc_usage(pid)}
-
-                measured = [measure(pid) for pid in sorted(product)]
-                self.samples.append({
+                measured = [processes.measure(pid) for pid in processes.subtree(root_pid)]
+                sample = {
                     "t_s": round(start - origin, 6), "phase": phase,
                     "product": measured, "product_rss_bytes": sum(p["rss_bytes"] for p in measured),
                     "product_physical_footprint_bytes": sum(p["physical_footprint_bytes"] for p in measured),
-                    "fixture_provider": measure(self.provider_pid), "model_pids": [],
-                    "test_driver_and_stdio_bridge": measure(os.getpid()),
-                })
+                    "fixture_provider": processes.measure(self.provider_pid), "model_pids": [],
+                    "test_driver_and_stdio_bridge": processes.measure(os.getpid()),
+                }
+                with self.available:
+                    self.samples.append(sample)
+                    self.available.notify_all()
                 self.stop.wait(max(0, INTERVAL - (time.monotonic() - start)))
-        except BaseException as error:
-            self.error = error
+        except Exception as error:
+            with self.available:
+                self.error = error
+                self.available.notify_all()
 
 
 def metrics(samples):
@@ -286,9 +315,10 @@ def measured_run(package, output, port, provider_pid):
             resident.request("ok\topen\t0", "open", "fixture-a", "one")
             observed.idle("idle-one-open")
             observed.phase = "turn-one"
-            resident.turn(port, "fixture-a", "one", 0, FIRST, [], "SILVER-73", delay=0.35)
+            resident.turn(port, "fixture-a", "one", 0, FIRST, [], "SILVER-73", observe=observed.ensure_samples)
             observed.phase = "turn-two"
-            resident.turn(port, "fixture-a", "one", 1, SECOND, [(FIRST, "SILVER-73")], "SILVER-73", delay=0.35)
+            resident.turn(port, "fixture-a", "one", 1, SECOND, [(FIRST, "SILVER-73")], "SILVER-73",
+                          observe=observed.ensure_samples)
             observed.idle("idle-one-after-two")
             observed.phase = "open-two"
             resident.request("ok\topen\t0", "open", "fixture-a", "two")
@@ -437,6 +467,8 @@ def main(package, output):
         "macos": subprocess.check_output(["/usr/bin/sw_vers"], text=True).strip(),
         "kernel": subprocess.check_output(["/usr/bin/uname", "-mr"], text=True).strip(),
         "python": platform.python_version(), "sampling_interval_seconds": INTERVAL,
+        "rss_source": "proc_pidinfo(PROC_PIDTASKINFO).pti_resident_size",
+        "footprint_source": "proc_pid_rusage(RUSAGE_INFO_V4).ri_phys_footprint",
         "build": receipt,
         "measurement_source_sha256": digest(Path(__file__)),
         "resident_artifact_sha256": digest(package / "bin/itonami-headless-fixture"),

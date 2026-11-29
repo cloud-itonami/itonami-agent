@@ -86,11 +86,13 @@ admission or shared Hermes session format.
 Three fresh initial residents each have zero-session idle, one-session idle,
 two active turn phases, one-session idle after two answers, and two-session idle
 phases. The two-turn observed peak includes the first post-turn idle window.
-The 100 ms samples contain byte counts from Darwin `ps` RSS, `proc_pid_rusage`
-resident size and physical footprint. Each sample records the resident and its
-process descendants, plus the separately measured fixture provider and test
-driver/stdio bridge. No model process is used. A zero increment is an observed
-change at the OS page sampling granularity. The resident preallocates the index.
+The 100 ms sampler queries Darwin `PROC_PIDTASKINFO` for RSS bytes and
+`proc_pid_rusage` for resident size and physical footprint. It waits for at
+least two observations in each measured wait and idle phase. Each sample records
+the resident and its process descendants, plus the separately measured fixture
+provider and test driver/stdio bridge. No model process is used. A zero increment
+is an observed change at the OS page sampling granularity. The resident
+preallocates the index.
 
 `headless-evidence/run-*/samples.jsonl` contains raw phase lines and PID
 categories. `protocol.json` records fixture requests, replies, and the PIDs
