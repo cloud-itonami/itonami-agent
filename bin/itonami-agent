@@ -255,6 +255,11 @@ case "$1" in
 esac
 
 case "$1" in
+  -p|--profile)
+    # A registered native authority and receipt port are required. Keep
+    # profile invocation text out of diagnostics on this closed route.
+    blocked 'profile on-demand'
+    ;;
   headless)
     if [ "${2:-}" = resident ]; then
       [ "$#" -eq 6 ] && [ "$5" = --staging-root ] && [ "$(/usr/bin/uname -sm)" = 'Darwin arm64' ] ||

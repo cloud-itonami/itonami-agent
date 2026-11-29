@@ -9,6 +9,9 @@ on:
       - "bin/macos-headless-resident-pins"
       - "kotoba/agent_cli/headless_fixture.kotoba"
       - "kotoba/agent_cli/headless_resident.kotoba"
+      - "kotoba/agent_cli/public_funds_broker_policy.kotoba"
+      - "test/native/check_macos_public_funds_broker_policy.sh"
+      - "test/native/public_funds_broker_policy_cases.kotoba"
       - "test/native/check_macos_headless_fixture.py"
       - "test/native/check_macos_headless_resident_candidate.py"
       - "test/native/check_macos_headless_resident_store.py"
@@ -68,6 +71,7 @@ jobs:
           bin/build-macos-headless-resident "$amu" "$PWD/.agent-output/ci-resident"
           python3 test/native/check_macos_headless_resident_store.py .agent-output/ci-resident .agent-output/ci-resident-store
           python3 test/native/check_macos_headless_resident_candidate.py --help
+          /bin/sh test/native/check_macos_public_funds_broker_policy.sh "$amu" "$PWD/.agent-output/ci-broker-policy"
       - name: Retain diagnostics, raw measurement samples and protocol traces
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -84,4 +88,6 @@ jobs:
             .agent-output/ci-accounting/refusals.json
             .agent-output/ci-resident/build-receipt.txt
             .agent-output/ci-resident-store/receipt.json
+            .agent-output/ci-broker-policy/*.log
+            .agent-output/ci-broker-policy/policy-receipt.txt
           if-no-files-found: warn
