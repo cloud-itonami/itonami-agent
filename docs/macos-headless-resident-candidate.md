@@ -8,13 +8,14 @@ per-turn admission and provider journal. The fixture-stdio route remains
 separate. There is no provider selection, credential path, optional connector
 initialization, or legacy runtime fallback in this candidate.
 
-The build pin is Amu `257586f2b03513b4ed2fbdc6edcdb5ac3341eba6`. Its launcher
-and packager release the verified rebuild's dead vector pages before serving
-the broker. The runtime keeps explicit Darwin worktree staging and fixed
-4,096-byte CodeDirectory signing pages. The test controller exercises the
-pre-release fixed-response provider. [Amu PR](https://github.com/kotoba-lang/amu/pull/1905) ·
-[Exact wire contract](https://github.com/kotoba-lang/amu/blob/257586f2b03513b4ed2fbdc6edcdb5ac3341eba6/docs/native-llm-wire-v1.md#darwin-resident-v1-proposal) ·
-[Staging contract](https://github.com/kotoba-lang/amu/blob/257586f2b03513b4ed2fbdc6edcdb5ac3341eba6/docs/native-public-entry.md#explicit-resident-staging-root-proposal)
+The build pin is Amu `3f07eea1ea154b533d243a0e16c1ae6d37c625e5`. Its launcher
+hashes native helpers in bounded chunks and binds execution to the verified
+file identity. The launcher and packager retain the rebuild allocation
+reclamation, explicit worktree staging, and 4,096-byte CodeDirectory signing
+pages. The test controller exercises the pre-release fixed-response provider.
+[Amu PR](https://github.com/kotoba-lang/amu/pull/1906) ·
+[Exact wire contract](https://github.com/kotoba-lang/amu/blob/3f07eea1ea154b533d243a0e16c1ae6d37c625e5/docs/native-llm-wire-v1.md#darwin-resident-v1-proposal) ·
+[Staging contract](https://github.com/kotoba-lang/amu/blob/3f07eea1ea154b533d243a0e16c1ae6d37c625e5/docs/native-public-entry.md#explicit-resident-staging-root-proposal)
 
 ## Local build and independent controls
 
@@ -29,7 +30,7 @@ git init "$amu"
 git -C "$amu" remote add origin https://github.com/kotoba-lang/amu.git
 git -C "$amu" sparse-checkout set --no-cone '/seed/bootstrap/aarch64-macos/*.macho' \
   '/scripts/seed/check-macos-resident.py'
-git -C "$amu" fetch --depth=1 --filter=blob:none origin 257586f2b03513b4ed2fbdc6edcdb5ac3341eba6
+git -C "$amu" fetch --depth=1 --filter=blob:none origin 3f07eea1ea154b533d243a0e16c1ae6d37c625e5
 git -C "$amu" checkout --detach FETCH_HEAD
 bin/build-macos-headless-resident "$amu" "$PWD/.agent-output/resident-build"
 python3 test/native/check_macos_headless_resident_store.py \
@@ -73,11 +74,11 @@ journal and the app head have independent commit and recovery boundaries.
 
 ## Candidate artifact and scoped launch gate
 
-Obtain the named artifact from the exact producer run at `257586f` and verify
+Obtain the named artifact from the exact producer run at `3f07eea` and verify
 its archive before extracting. The builder checks the exact upstream receipt
 and strict signatures and SHA-256 pins for all four native roles. The producer
 fixture resident establishes producer evidence. The Itonami resident is rebuilt
-from this repository and has its own hash. [Producer artifact](https://github.com/kotoba-lang/amu/actions/runs/46245327024/artifacts/15303059681)
+from this repository and has its own hash. [Producer artifact](https://github.com/kotoba-lang/amu/actions/runs/46254814370/artifacts/15308052248)
 
 The optional third build argument is the extracted matching artifact directory.
 The build checks it and stages `bin/itonami-agent` and `headless-resident/`
@@ -93,11 +94,11 @@ The product entry forwards `--staging-root` and requires the flag before it
 can exec. Startup readiness follows cleanup of the signed rebuild child.
 
 ```sh
-bundle="$PWD/.agent-output/amu-bundle-257586f"
+bundle="$PWD/.agent-output/amu-bundle-3f07eea"
 mkdir -m 700 "$bundle"
-gh run download 46245327024 -R kotoba-lang/amu \
-  --name darwin-resident-257586f2b03513b4ed2fbdc6edcdb5ac3341eba6 --dir "$bundle"
-printf '%s  %s\n' a849ded613f5ea7e5d389eaac3da104cee384a146841474889197ce382914507 \
+gh run download 46254814370 -R kotoba-lang/amu \
+  --name darwin-resident-3f07eea1ea154b533d243a0e16c1ae6d37c625e5 --dir "$bundle"
+printf '%s  %s\n' d68b4bb57263e1770da10217c91951b07f77ccf4d32def445cda41856ef7b029 \
   "$bundle/darwin-resident-arm64.tar.gz" | /usr/bin/shasum -a 256 -c -
 /usr/bin/tar -xf "$bundle/darwin-resident-arm64.tar.gz" -C "$bundle"
 bin/build-macos-headless-resident "$amu" "$PWD/.agent-output/resident-package" "$bundle"
@@ -117,15 +118,24 @@ separately. `samples.jsonl` includes the resident and the persistent launcher
 and broker PID, 100 ms samples and turn-boundary observations. The external
 test controller supplies synthetic approvals and is measured separately. There
 is no shipped controller or bridge in this package. Include any future product
-controller or bridge if it is required to serve the route. Startup uses 20 ms
-samples that include all observed descendants and report transient rebuild and
-signing work separately. Raw rows flag process transitions that prevented a
-complete census. Observed peaks are sample maxima.
+controller or bridge if it is required to serve the route. Initial startup
+requests 2 ms sampling. The census includes observed product descendants and
+classifies the compiler/extractor, packager and signing tool. It reports
+latency from process launch to KRO1 ready and takes the startup peak across
+complete samples ending before ready. Raw rows flag incomplete censuses. A
+short-lived child can run between samples, so these peaks are observed lower
+bounds. [Upstream startup phase diagnosis](https://github.com/kotoba-lang/amu/blob/3f07eea1ea154b533d243a0e16c1ae6d37c625e5/docs/evidence/darwin-resident-startup-20261129/README.md)
 
-The prior pinned product measured 120,619,008 bytes at one-session idle. This
-pin reduces the ready process tree through startup page reclamation. The
-separate startup role observations still include whole-file pin checks and
-signed rebuild activity. [Upstream allocation diagnosis](https://github.com/kotoba-lang/amu/blob/257586f2b03513b4ed2fbdc6edcdb5ac3341eba6/docs/evidence/darwin-resident-rss-20261129/README.md#allocation-diagnosis)
+Use the same current harness with the retained Amu #1905 checkout and the
+signed Itonami package built from `4884eba6f47e50e5d5b713ba7b7fc79a2e325697`
+for a matched comparison. `--baseline` selects the old receipt and first-party
+controller in the test only.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 test/native/check_macos_headless_resident_candidate.py \
+  .agent-output/resident-257586f/amu .agent-output/resident-257586f/exact-4884eba/package \
+  .agent-output/resident-product-baseline --baseline --runs 3
+```
 
 ## Isolated-session scaling
 

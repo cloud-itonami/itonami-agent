@@ -117,6 +117,7 @@ class Samples:
         phase, began = self.phase, time.monotonic()
         sample = {"t_s": round(began - self.origin, 6), "phase": phase, "trigger": trigger,
                   **self.collect(processes)}
+        sample["end_t_s"] = round(time.monotonic() - self.origin, 6)
         with self.available:
             self.samples.append(sample)
             self.available.notify_all()

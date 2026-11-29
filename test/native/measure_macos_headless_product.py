@@ -29,6 +29,15 @@ def file_identity(path):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def arm64_cdhash(path):
+    signature = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", "--arch", "arm64", path],
+                               capture_output=True, text=True, check=True, timeout=10).stderr
+    match = re.search(r"^CDHash=([a-f0-9]{40})$", signature, re.MULTILINE)
+    if match is None:
+        raise ValueError(f"missing arm64 CodeDirectory hash: {path}")
+    return match[1]
+
+
 class ProductCensus:
     """Identify every sampled product descendant or explicitly registered helper."""
 
@@ -49,12 +58,7 @@ class ProductCensus:
             subprocess.run(["/usr/bin/codesign", "--verify", "--strict", path], check=True, timeout=10)
             self.pins[path] = (role, digest, identity)
             if role == "resident" and rebuilt_resident:
-                signature = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", "--arch", "arm64", path],
-                                           capture_output=True, text=True, check=True, timeout=10).stderr
-                match = re.search(r"^CDHash=([a-f0-9]{40})$", signature, re.MULTILINE)
-                if match is None:
-                    raise ValueError(f"missing arm64 CodeDirectory hash: {path}")
-                self.resident_pin = (path, match[1])
+                self.resident_pin = (path, arm64_cdhash(path))
         roles = [role for role, _, _ in self.pins.values()]
         if roles.count("resident") != 1:
             raise ValueError("pin exactly one resident image")

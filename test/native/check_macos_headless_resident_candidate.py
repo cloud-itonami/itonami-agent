@@ -11,30 +11,43 @@ from pathlib import Path
 import platform
 import struct
 import subprocess
+from time import monotonic
+from typing import NamedTuple
 
 from statistics import median
 
 from check_macos_headless_fixture import dump, metrics
 from macos_headless_measurement import INTERVAL, DarwinProcesses, Samples, product_totals
-from measure_macos_headless_product import ProductCensus, sha256
+from measure_macos_headless_product import ProductCensus, arm64_cdhash, sha256
 
 
 ROOT = Path(__file__).resolve().parents[2]
-AMU_REVISION = "257586f2b03513b4ed2fbdc6edcdb5ac3341eba6"
-CONTROLLER_SHA = "a9bb4c509f03e8ea120d96a5436280d4fc686630d67017b672c1a1d79ef65e3d"
-CLI_SHA = "745a688ca63f34ae9b95f844ba665ebbbe939ecab5b06b5ecf2db5fa31ba2b4d"
 ANSWER = b"fixture answer".hex()
 ZERO_ID = "0" * 32
-STARTUP_INTERVAL = 0.02
+STARTUP_INTERVAL = 0.002
 SCALE_COUNTS = (0, 1, 10, 100)
 SCALE_TURNS = 8
 SCALE_QUESTION = "Record the synthetic assembly label."
 
 
-def first_party_controller(checkout):
+class AmuPin(NamedTuple):
+    revision: str
+    controller_sha: str
+    receipt_sha: str
+
+
+CANDIDATE = AmuPin("3f07eea1ea154b533d243a0e16c1ae6d37c625e5",
+                   "163b449e1817e832ea0fd1da6c4b63df28defe542730b440cc99a4ca1c4dd5b0",
+                   "bf13a3a45cb40720023986ae9cb92bf9d9b363e77afe95aa3c93049f37d26a68")
+BASELINE = AmuPin("257586f2b03513b4ed2fbdc6edcdb5ac3341eba6",
+                  "a9bb4c509f03e8ea120d96a5436280d4fc686630d67017b672c1a1d79ef65e3d",
+                  "ae663d8477699c43f307b0d524b5938f3613c4b8b3e33b85febb1b822673884d")
+
+
+def first_party_controller(checkout, pin):
     script = checkout / "scripts/seed/check-macos-resident.py"
     revision = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
-    assert revision == AMU_REVISION and sha256(script) == CONTROLLER_SHA
+    assert revision == pin.revision and sha256(script) == pin.controller_sha
     spec = importlib.util.spec_from_file_location("amu_resident_test_controller", script)
     controller = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(controller)
@@ -49,44 +62,53 @@ def request_digest(prompt):
     return hashlib.sha256(header + payload).hexdigest()
 
 
-def startup_snapshot(processes, root_pid, pinned, resident_cdhash):
+def startup_snapshot(processes, root_pid, pinned, cdhash_pins):
     measured = []
     try:
         for pid in processes.subtree(root_pid):
             image = Path(processes.executable(pid)).resolve()
-            if image in pinned:
-                role, digest = pinned[image]
-            elif pid != root_pid and processes.code_directory_hash(pid) == resident_cdhash:
-                role, digest = "resident", None
-            else:
-                role, digest = "startup_preflight", None
+            identity = pinned.get(image)
+            if identity is None and pid != root_pid:
+                # Darwin file-ID exec and the unlinked rebuild can have paths
+                # different from the verified package files.
+                identity = cdhash_pins.get(processes.code_directory_hash(pid))
+            role, digest = identity or ("startup_preflight", None)
             measured.append({**processes.measure(pid), "role": role, "image": image.name, "sha256": digest})
     except OSError as error:
         if error.errno not in (errno.ESRCH, errno.ENOENT):
             raise
         # A short-lived child can exit during the census. Keep the gap visible
         # instead of counting a partial tree as a simultaneous total.
-        return {"incomplete_process_transition": True}
+        return {"incomplete_process_transition": True, "transition_errno": error.errno}
     transient = [row for row in measured if row["role"] not in ("launcher_and_broker", "resident")]
     return {**product_totals(measured), "transient_rss_bytes": sum(row["rss_bytes"] for row in transient),
             "transient_footprint_bytes": sum(row["physical_footprint_bytes"] for row in transient)}
 
 
-def run(amu, package, output, sessions=None):
+def run(amu, pin, package, output, sessions=None):
     output.mkdir(mode=0o700)
     bundle = package / "headless-resident"
     launcher = package / "bin/itonami-agent"
     cli, guest = (bundle / name for name in ("amu-cli.macho", "resident.macho"))
     build = dict(line.split("=", 1) for line in (bundle / "build-receipt.txt").read_text().splitlines())
-    receipt_sha = sha256(bundle / "amu-receipt.json")
-    assert build["amu_revision"] == AMU_REVISION and receipt_sha == build["amu_receipt_sha256"]
-    assert sha256(launcher) == build["launcher_sha256"] and build["amu_launcher_and_broker_sha256"] == CLI_SHA
-    census = ProductCensus([("launcher", cli, CLI_SHA), ("resident", guest, build["resident_sha256"])],
+    receipt_path = bundle / "amu-receipt.json"
+    receipt_sha = sha256(receipt_path)
+    assert receipt_sha == pin.receipt_sha == build["amu_receipt_sha256"]
+    receipt = json.loads(receipt_path.read_text())
+    assert receipt["sourceRevision"] == pin.revision == build["amu_revision"]
+    artifacts = receipt["artifacts"]
+    cli_sha = artifacts["launcherAndBroker"]["sha256"]
+    assert sha256(launcher) == build["launcher_sha256"] and build["amu_launcher_and_broker_sha256"] == cli_sha
+    census = ProductCensus([("launcher", cli, cli_sha), ("resident", guest, build["resident_sha256"])],
                            rebuilt_resident=True)
-    pinned = {cli: ("launcher_and_broker", CLI_SHA),
-              bundle / "amu-full-root.macho": ("rebuild_compiler", build["compiler_sha256"]),
-              bundle / "kotoba-packager-root.macho": ("rebuild_packager", build["packager_sha256"]),
-              Path("/usr/bin/codesign"): ("signature_tool", None)}
+    pinned = {cli: ("launcher_and_broker", cli_sha), Path("/usr/bin/codesign"): ("signature_tool", None)}
+    cdhash_pins = {census.resident_pin[1]: ("resident", build["resident_sha256"])}
+    for tool in ("compiler", "packager"):
+        path = bundle / artifacts[tool]["file"]
+        digest = artifacts[tool]["sha256"]
+        assert sha256(path) == digest == build[f"{tool}_sha256"]
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", path], check=True, timeout=10)
+        pinned[path] = cdhash_pins[arm64_cdhash(path)] = (f"rebuild_{tool}", digest)
     state = output / "state"
     stage = output / "stage"
     stage.mkdir(mode=0o700)
@@ -103,6 +125,7 @@ def run(amu, package, output, sessions=None):
         def __init__(self, name):
             self.diagnostics = output / f"{name}.stderr"
             with self.diagnostics.open("wb") as log:
+                self.launch_began = monotonic()
                 self.process = subprocess.Popen([launcher, "headless", "resident", state, state_id, "--staging-root", stage],
                                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0,
                                                 env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
@@ -154,9 +177,15 @@ def run(amu, package, output, sessions=None):
 
     with Product("initial") as current:
         launcher_pid = current.process.pid
-        with Samples(lambda p: startup_snapshot(p, launcher_pid, pinned, census.resident_pin[1]),
-                     phase="rebuild-startup", interval=STARTUP_INTERVAL) as startup:
-            identity = current.start()
+        startup = Samples(lambda p: startup_snapshot(p, launcher_pid, pinned, cdhash_pins),
+                          phase="rebuild-startup", interval=STARTUP_INTERVAL)
+        try:
+            with startup:
+                identity = current.start()
+                ready = monotonic()
+        finally:
+            write_samples(output / "startup-samples.jsonl", startup.samples)
+        startup_summary = startup_metrics(startup.samples, ready - startup.origin, ready - current.launch_began)
         assert not list(stage.iterdir())
 
         def snapshot(processes):
@@ -179,8 +208,8 @@ def run(amu, package, output, sessions=None):
             current.finish(0, eof=True)
             assert not list(stage.iterdir())
             census.verify_unchanged()
-            scale.update(build=build, startup=startup_metrics(startup.samples), turns=transcript)
-            write_samples(output, observed.samples, startup.samples)
+            scale.update(build=build, startup=startup_summary, turns=transcript)
+            write_samples(output / "samples.jsonl", observed.samples)
             dump(output / "summary.json", scale)
             return scale
         current.kill()
@@ -231,13 +260,13 @@ def run(amu, package, output, sessions=None):
     census.verify_unchanged()
     assert not list(stage.iterdir())
     assert len({turn["authority_sha256"] for turn in transcript}) == 2
-    write_samples(output, observed.samples, startup.samples)
+    write_samples(output / "samples.jsonl", observed.samples)
     summary = {
         "scope": "pre-release fixed-response product candidate", "build": build,
-        "launcher_and_broker_sha256": CLI_SHA, "upstream_receipt_sha256": receipt_sha,
+        "launcher_and_broker_sha256": cli_sha, "upstream_receipt_sha256": receipt_sha,
         "initial": identity, "initial_launcher_and_broker_pid": launcher_pid,
         "restarted": restarted, "phase_samples": metrics(observed.samples),
-        "independent_session_pending_sha256": pending_sha, "startup": startup_metrics(startup.samples),
+        "independent_session_pending_sha256": pending_sha, "startup": startup_summary,
         "turns": transcript, "provider_calls": 2,
         "zero_dispatch_controls": ["same-generation replay", "old-generation replay", "missing authority",
                                    "denied request", "recovery delivery twice", "refusal restart"],
@@ -273,13 +302,13 @@ def acceptance(current, observed, application_head, second_pending, amu):
     return old_grant, completion, original_heads, pending_sha
 
 
-def write_samples(output, steady, startup):
-    for name, samples in (("samples.jsonl", steady), ("startup-samples.jsonl", startup)):
-        (output / name).write_text("".join(json.dumps(row) + "\n" for row in sorted(samples, key=lambda row: row["t_s"])))
+def write_samples(path, samples):
+    path.write_text("".join(json.dumps(row) + "\n" for row in sorted(samples, key=lambda row: row["t_s"])))
 
 
-def startup_metrics(samples):
-    complete = [row for row in samples if "product" in row]
+def startup_metrics(samples, ready_t_s, launch_to_ready_s):
+    pre_ready = [row for row in samples if row["end_t_s"] <= ready_t_s]
+    complete = [row for row in pre_ready if "product" in row]
     stages = {}
     for row in complete:
         roles = {process["role"] for process in row["product"]}
@@ -290,7 +319,10 @@ def startup_metrics(samples):
         summary["rss_peak_bytes"] = max(summary["rss_peak_bytes"], row["product_rss_bytes"])
         summary["footprint_peak_bytes"] = max(summary["footprint_peak_bytes"], row["product_physical_footprint_bytes"])
     return {
-        "interval_seconds": STARTUP_INTERVAL, "samples": len(complete), "incomplete": len(samples) - len(complete),
+        "interval_seconds": STARTUP_INTERVAL, "samples": len(complete), "incomplete": len(pre_ready) - len(complete),
+        "outside_ready_boundary": len(samples) - len(pre_ready), "ready_t_s": ready_t_s,
+        "launch_to_ready_seconds": launch_to_ready_s,
+        "observed_interval_median_seconds": median(b["t_s"] - a["t_s"] for a, b in zip(pre_ready, pre_ready[1:])),
         "observed_role_phases": stages,
         "observed_rss_peak_bytes": max(row["product_rss_bytes"] for row in complete),
         "observed_footprint_peak_bytes": max(row["product_physical_footprint_bytes"] for row in complete),
@@ -339,10 +371,11 @@ def measure_scale(current, samples, processes, application_head, sessions):
     }
 
 
-def scale_trials(upstream, package, output, repeat):
+def scale_trials(upstream, pin, package, output, repeat):
     trials = []
     for number in range(1, repeat + 1):
-        rows = [run(upstream, package, output / f"trial-{number}-sessions-{sessions}", sessions) for sessions in SCALE_COUNTS]
+        rows = [run(upstream, pin, package, output / f"trial-{number}-sessions-{sessions}", sessions)
+                for sessions in SCALE_COUNTS]
         trials.append({"measurements": rows,
                        "bands": [session_cost(a, b) for a, b in zip(rows, rows[1:])],
                        "overall": [session_cost(rows[0], row) for row in rows[1:]]})
@@ -368,6 +401,7 @@ if __name__ == "__main__":
     parser.add_argument("package", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--baseline", action="store_true", help="use the retained, exact Amu #1905 comparison package")
     parser.add_argument("--scale", action="store_true", help="measure 0/1/10/100 isolated sessions in each trial")
     args = parser.parse_args()
     if args.runs < 1:
@@ -375,15 +409,17 @@ if __name__ == "__main__":
     output = args.output.resolve()
     assert (ROOT / ".agent-output") in output.parents
     output.mkdir(mode=0o700)
-    upstream = first_party_controller(args.amu_checkout.resolve())
+    pin = BASELINE if args.baseline else CANDIDATE
+    upstream = first_party_controller(args.amu_checkout.resolve(), pin)
+    metadata = {"host": platform.node(), "architecture": platform.machine(),
+                "os": subprocess.check_output(["/usr/bin/sw_vers"], text=True).strip(),
+                "python": platform.python_version(), "ready_sampling_interval_seconds": INTERVAL,
+                "harness_sha256": sha256(Path(__file__)), "amu_controller_sha256": pin.controller_sha}
     if args.scale:
-        dump(output / "summary.json", scale_trials(upstream, args.package.resolve(), output, args.runs))
+        dump(output / "summary.json", {**metadata, **scale_trials(upstream, pin, args.package.resolve(), output, args.runs)})
         raise SystemExit(0)
-    runs = [run(upstream, args.package.resolve(), output / f"run-{number}") for number in range(1, args.runs + 1)]
+    runs = [run(upstream, pin, args.package.resolve(), output / f"run-{number}") for number in range(1, args.runs + 1)]
     passed = all(item["phase_samples"]["idle_one_under_20m_observed"] for item in runs)
-    dump(output / "summary.json", {"idle_gate_max_bytes": 20_000_000, "product_idle_gate_passed": passed,
-                                  "host": platform.node(), "architecture": platform.machine(),
-                                  "os": subprocess.check_output(["/usr/bin/sw_vers"], text=True).strip(),
-                                  "python": platform.python_version(), "ready_sampling_interval_seconds": INTERVAL,
-                                  "controller_sha256": sha256(Path(__file__)), "runs": runs})
+    dump(output / "summary.json", {**metadata, "idle_gate_max_bytes": 20_000_000,
+                                  "product_idle_gate_passed": passed, "runs": runs})
     print(f"{'PASS' if passed else 'FAIL'} 20,000,000-byte one-session idle RSS gate ({len(runs)} runs)")
