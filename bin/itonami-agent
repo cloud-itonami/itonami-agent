@@ -253,6 +253,14 @@ case "$1" in
 esac
 
 case "$1" in
+  -p)
+    if [ "$#" -eq 4 ] && [ "$2" = awai-public-funds ] && [ "$3" = -z ] &&
+       [ "${ITONAMI_PUBLIC_FUNDS_FIXTURE:-}" = 1 ] &&
+       [ -x "$HERE/run-public-funds-fixture" ]; then
+      exec /bin/sh "$HERE/run-public-funds-fixture" "$4"
+    fi
+    blocked 'profile on-demand'
+    ;;
   cron)
     case "$2" in
       schedule)

@@ -1,0 +1,123 @@
+(ns agent-cli.public-funds-receipt
+  (:export [main])
+  (:capabilities [:cli/args :io/read :io/write :io/write-error :fs/app-data]))
+
+;; Synthetic host frames exercise the application boundary before a
+;; receipt-capable native Amu broker arm is registered.
+(def model "inkling-2-mini-sq-10")
+(def bundle "bafkreiaon6d2zcs4rkqvaawtautnonn7wgj576fbqaosiyatocitp2y67e")
+
+(defn- emit [s :string] :string (typed-cap-call :io/write :string :string s))
+(defn- note [s :string] :string (typed-cap-call :io/write-error :string :string s))
+(defn- arg [i :string] :string (typed-cap-call :cli/args :string :string i))
+
+(defn- line [maximum :i64] :string
+  (loop [chars (vector-alloc 0) i 0]
+    (let [part (typed-cap-call :io/read :string :string "1")]
+      (cond (= part "") ""
+            (= part "\n") (string-from-utf8 (bytes-from-vector-i64 chars))
+            (= i maximum) ""
+            :else (let [c (string-code-point-at part 0)]
+                    (if (and (>= c 32) (<= c 126))
+                      (recur (vector-conj chars c) (+ i 1)) ""))))))
+
+(defn- field [row :string index :i64] :string
+  (loop [s row i index]
+    (let [sep (string-index-of s "|")]
+      (if (= i 0) (if (< sep 0) s (string-substring s 0 sep))
+        (if (< sep 0) "" (recur (string-substring s (+ sep 1) (string-length s)) (- i 1)))))))
+
+(defn- fields? [row :string expected :i64] :bool
+  (loop [i 0 n 1]
+    (if (= i (string-length row)) (= n expected)
+      (recur (+ i 1) (if (= (string-code-point-at row i) 124) (+ n 1) n)))))
+
+(defn- digit? [c :i64] :bool (and (>= c 48) (<= c 57)))
+
+(defn- num [s :string] :i64
+  (let [n (string-length s)]
+    (if (or (= n 0) (> n 10) (and (> n 1) (= (string-code-point-at s 0) 48))) -1
+      (loop [i 0 out 0]
+        (if (= i n) out
+          (let [c (string-code-point-at s i)]
+            (if (digit? c) (recur (+ i 1) (+ (* out 10) (- c 48))) -1)))))))
+
+(defn- token? [s :string maximum :i64] :bool
+  (let [n (string-length s)]
+    (and (> n 0) (<= n maximum)
+         (loop [i 0]
+           (if (= i n) true
+             (let [c (string-code-point-at s i)]
+               (and (or (digit? c) (and (>= c 65) (<= c 90)) (and (>= c 97) (<= c 122))
+                        (= c 45) (= c 46) (= c 95))
+                    (recur (+ i 1)))))))))
+
+(defn- hex-digit [c :i64] :i64
+  (cond (digit? c) (- c 48)
+        (and (>= c 97) (<= c 102)) (- c 87)
+        :else -1))
+
+(defn- from-hex [s :string] :string
+  (let [n (string-length s)]
+    (if (or (= n 0) (> n 4096) (not (= (mod n 2) 0))) ""
+      (loop [i 0 out (vector-alloc 0)]
+        (if (= i n) (string-from-utf8 (bytes-from-vector-i64 out))
+          (let [hi (hex-digit (string-code-point-at s i)) lo (hex-digit (string-code-point-at s (+ i 1)))]
+            (if (or (< hi 0) (< lo 0) (= (+ (* hi 16) lo) 0)) ""
+              (recur (+ i 2) (vector-conj out (+ (* hi 16) lo))))))))))
+
+(defn- profile-file? [name :string expected :string] :bool
+  (let [raw (typed-cap-call :fs/app-data :bytes :bytes
+              (string-to-utf8 (str "\u0000KFR1\u0000/profiles/awai-public-funds/" name)))
+        size (bytes-count raw)]
+    (and (> size 1) (<= size 4096) (= (bytes-at raw 0) 1)
+         (= (sh-bytes (vector-i64-from-bytes (bytes-slice raw 1 size))) expected))))
+
+(defn- permit? [row :string run :string job :string now :i64] :bool
+  (let [port (num (field row 7)) seconds (num (field row 8))
+        tokens (num (field row 9)) expires (num (field row 10))]
+    (and (fields? row 12) (= (field row 0) "approve")
+         (= (field row 1) run) (= (field row 2) job)
+         (= (field row 3) "awai-public-funds") (= (field row 4) model)
+         (= (field row 5) "murakumo") (= (field row 6) "127.0.0.1")
+         (> port 0) (<= port 65535) (> seconds 0) (<= seconds 10)
+         (> tokens 0) (<= tokens 96) (>= expires (+ now seconds)) (<= expires (+ now 900))
+         (= (field row 11) bundle))))
+
+(defn- receipt [run :string job :string response :string tokens :i64] :i64
+  (let [status (num (field response 4)) id (field response 5)
+        served-model (field response 6) node (field response 7) finish (field response 8)
+        input (num (field response 9)) output (num (field response 10)) total (num (field response 11))
+        digest (field response 12) answer (from-hex (field response 13)) stdout (str answer "\n")]
+    (if (and (fields? response 14) (= (field response 0) "response")
+             (= (field response 1) run) (= (field response 2) job) (= (field response 3) "1")
+             (>= status 200) (<= status 299) (token? id 128) (= served-model model)
+             (token? node 128) (or (= finish "stop") (= finish "length"))
+             (>= input 0) (>= output 0) (<= output tokens) (>= total 0) (not (= answer ""))
+             (= digest (sh-text stdout)))
+      (let [_ (note (str "{\"kind\":\"itonami.public-funds-response/v1\",\"synthetic\":true,\"eligible\":true,"
+                         "\"job-id\":\"" job "\",\"run-id\":\"" run "\",\"attempt\":1,\"stdout-sha256\":\"" digest
+                         "\",\"response\":{\"http-status\":" status ",\"response-id\":\"" id "\",\"model\":\"" served-model
+                         "\",\"node\":\"" node "\",\"finish\":\"" finish "\",\"usage\":{\"prompt_tokens\":" input
+                         ",\"completion_tokens\":" output ",\"total_tokens\":" total "}}}\n"))
+            _ (emit stdout)]
+        0)
+      (let [_ (note (str "{\"kind\":\"itonami.public-funds-response/v1\",\"synthetic\":true,\"eligible\":false,"
+                         "\"job-id\":\"" job "\",\"run-id\":\"" run
+                         "\",\"attempt\":1,\"stdout-sha256\":null,\"response\":null}\n"))]
+        1))))
+
+(defn main [] :i64
+  (let [job (arg "0") run (arg "1") now (num (arg "2"))]
+    (if (and (token? job 96) (token? run 36) (= (string-length run) 36) (> now 0)
+             (profile-file? "itonami.edn" "43d7c41ef76c5e7320ecaa26a2527c9e8ebd3a90c166207319cf01ba58c177d1")
+             (profile-file? "config.yaml" "14121f0e87f68b85ceedce9a98f4946bf84ff7369e75080582a7044624903e8e"))
+      (let [_ (emit (str "prepare|" run "|" job "|awai-public-funds|" model "|" bundle "|" now "\n"))
+            approval (line 512)]
+        (if (permit? approval run job now)
+          (let [_ (emit (str "dispatch|" run "|" job "|" model "|http://127.0.0.1:" (field approval 7)
+                             "/v1/chat/completions|" (field approval 8) "|" (field approval 9)
+                             "|Summarize this synthetic fixture: budget 12; outturn 9. Draft only. No tools.\n"))]
+            (receipt run job (line 4800) (num (field approval 9))))
+          (let [_ (note "itonami-agent: public-funds fixture: approval refused\n")] 2)))
+      (let [_ (note "itonami-agent: public-funds fixture: scope refused\n")] 2))))
