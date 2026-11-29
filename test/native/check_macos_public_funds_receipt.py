@@ -31,6 +31,7 @@ def stream_rows(case):
     tail = ({"timings": {"prompt_n": 7, "predicted_n": 4}} if case == "sse-timings"
             else {"usage": dict(USAGE, ignored="usage-canary")})
     rows = [
+        {**meta, "choices": [{"index": 0, "delta": {"role": "assistant", "content": None}}], "usage": None},
         {**meta, "choices": [{"index": 0, "delta": {"content": ANSWER[:5]}}]},
         {**meta, "choices": [{"index": 0, "delta": {"content": ANSWER[5:]}}]},
         {**finish_meta, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
@@ -71,14 +72,17 @@ def parse_stream(body):
             if choice["index"] != 0 or choice.get("delta", {}).get("tool_calls"):
                 raise ValueError("unexpected choice")
             observe("finish", choice.get("finish_reason"))
-            content.append(choice.get("delta", {}).get("content", ""))
+            part = choice.get("delta", {}).get("content")
+            if part is not None:
+                content.append(part)
     if not done:
         raise ValueError("no SSE end")
     return observed, "".join(content)
 
 
 def completion(response, body):
-    if response.getheader("content-type") == "text/event-stream":
+    media_type = response.getheader("content-type", "").partition(";")[0].strip().lower()
+    if media_type == "text/event-stream":
         data, answer = parse_stream(body)
     else:
         data = json.loads(body.decode())
@@ -89,7 +93,10 @@ def completion(response, body):
             raise ValueError("unexpected choice")
         data["finish"] = choice.get("finish_reason")
         answer = choice["message"]["content"]
-    values = [data.get("usage", {}).get(key) for key in FIELDS]
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        raise ValueError("missing usage")
+    values = [usage.get(key) for key in FIELDS]
     fields = [data.get("id"), data.get("model"), response.getheader("x-murakumo-node"), data.get("finish")]
     if (not isinstance(answer, str) or not answer.strip() or
             any(type(n) is not int or not 0 <= n < 10**10 for n in values) or
@@ -111,7 +118,7 @@ def dispatch(port, seconds, tokens, prompt, stream):
         if not 200 <= response.status <= 299 or len(body) > 16384:
             return None
         return completion(response, body)
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
         return None
     finally:
         conn.close()
@@ -150,12 +157,13 @@ def check(package, root, case):
             if case != "json-missing-node":
                 self.send_header("X-Murakumo-Node", "loopback-node")
             self.send_header("X-Unrelated", "header-canary")
-            self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8" if stream else "application/json")
             self.end_headers()
             if stream:
                 body = stream_rows(case)
             else:
-                body = json.dumps({"id": f"reply-{case}", "usage": dict(USAGE, ignored="usage-canary"),
+                usage = None if case == "json-null-usage" else dict(USAGE, ignored="usage-canary")
+                body = json.dumps({"id": f"reply-{case}", "usage": usage,
                                    "model": "wrong-model" if case == "wrong-response-model" else MODEL,
                                    "choices": [{"index": 0, "message": {"content": ANSWER}, "finish_reason": "stop"}]}).encode()
             self.wfile.write(body)
@@ -261,7 +269,7 @@ def main():
     package, out = map(lambda name: Path(name).resolve(), sys.argv[1:])
     out.relative_to(ROOT / ".agent-output")
     out.mkdir(mode=0o700)
-    cases = ["json", "sse", "json-missing-node", "sse-missing-model", "sse-timings", "sse-conflict",
+    cases = ["json", "sse", "json-missing-node", "json-null-usage", "sse-missing-model", "sse-timings", "sse-conflict",
              "sse-truncated", "redirect", "disconnect", "wrong-response-model", "receipt-wrong-run",
              "receipt-wrong-digest", "receipt-output-budget", "profile-mismatch", "profile-extra",
              "bad-input", "wrong-profile", "production",
