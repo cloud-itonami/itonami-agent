@@ -8,6 +8,9 @@ resident inference route and the 20,000,000-byte idle gate remain open under
 [AWAI-131](https://linear.app/kotobalabs/issue/AWAI-131) and
 [AWAI-60](https://linear.app/kotobalabs/issue/AWAI-60).
 
+The [product acceptance plan](macos-headless-product-acceptance.md) defines
+how to qualify the supported images when Amu publishes them.
+
 ## Build and verify on Apple Silicon
 
 Run these commands from this worktree. The build stages its source and verifies
@@ -29,7 +32,7 @@ bin/build-macos-headless-fixture .agent-output/amu-headless "$PWD/.agent-output/
 bin/build-macos-headless-fixture .agent-output/amu-headless "$PWD/.agent-output/headless-rebuild"
 cmp .agent-output/headless-build/bin/itonami-headless-fixture \
   .agent-output/headless-rebuild/bin/itonami-headless-fixture
-python3 test/native/check_macos_headless_fixture.py \
+PYTHONDONTWRITEBYTECODE=1 python3 test/native/check_macos_headless_fixture.py \
   .agent-output/headless-build .agent-output/headless-evidence
 ```
 

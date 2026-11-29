@@ -7,6 +7,8 @@ on:
       - "bin/build-macos-headless-fixture"
       - "kotoba/agent_cli/headless_fixture.kotoba"
       - "test/native/check_macos_headless_fixture.py"
+      - "test/native/macos_headless_measurement.py"
+      - "test/native/measure_macos_headless_product.py"
       - ".github/workflows/macos-headless-fixture.yml"
   workflow_dispatch:
 
@@ -40,9 +42,11 @@ jobs:
       - name: Rebuild and exercise the native diagnostic resident
         run: |
           set -eu
+          export PYTHONDONTWRITEBYTECODE=1
           bin/build-macos-headless-fixture .agent-output/amu "$PWD/.agent-output/ci-build"
           bin/build-macos-headless-fixture .agent-output/amu "$PWD/.agent-output/ci-rebuild"
           cmp .agent-output/ci-build/bin/itonami-headless-fixture .agent-output/ci-rebuild/bin/itonami-headless-fixture
+          python3 test/native/measure_macos_headless_product.py self-test .agent-output/ci-accounting
           python3 test/native/check_macos_headless_fixture.py .agent-output/ci-build .agent-output/ci-evidence
       - name: Retain diagnostics, raw measurement samples and protocol traces
         if: always()
@@ -56,4 +60,6 @@ jobs:
             .agent-output/ci-evidence/summary.json
             .agent-output/ci-evidence/run-*/*.json*
             .agent-output/ci-evidence/controls/protocol.json
+            .agent-output/ci-accounting/*/*.json*
+            .agent-output/ci-accounting/refusals.json
           if-no-files-found: warn

@@ -2,7 +2,6 @@
 """Drive and measure the Darwin diagnostic package through its CLI entry."""
 
 import argparse
-import ctypes
 import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -14,13 +13,12 @@ import select
 import statistics
 import subprocess
 import sys
-import threading
 import time
+
+from macos_headless_measurement import INTERVAL, Samples, product_totals
 
 
 ROOT = Path(__file__).resolve().parents[2]
-INTERVAL = 0.1
-IDLE_SECONDS = 0.55
 FIRST = "Reply with exactly this synthetic code and nothing else: SILVER-73"
 SECOND = "What was the synthetic code in the previous answer? Reply with just the code."
 RESUME = "Return the previous answer with -resumed appended."
@@ -167,111 +165,6 @@ class Resident:
         self.exit(0)
 
 
-class RusageInfoV4(ctypes.Structure):
-    # macOS sys/resource.h: UUID followed by the rusage_info_v4 counters.
-    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("counters", ctypes.c_uint64 * 35)]
-
-
-class ProcTaskInfo(ctypes.Structure):
-    # macOS sys/proc_info.h, PROC_PIDTASKINFO response.
-    _fields_ = [("virtual_size", ctypes.c_uint64), ("resident_size", ctypes.c_uint64),
-                ("times", ctypes.c_uint64 * 4), ("scheduler_counters", ctypes.c_int32 * 12)]
-
-
-class DarwinProcesses:
-    def __init__(self):
-        library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-        self.rusage = library.proc_pid_rusage
-        self.rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
-        self.taskinfo = library.proc_pidinfo
-        self.taskinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
-        self.children = library.proc_listchildpids
-        self.children.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
-
-    def measure(self, pid):
-        task = ProcTaskInfo()
-        record = RusageInfoV4()
-        if (self.taskinfo(pid, 4, 0, ctypes.byref(task), ctypes.sizeof(task)) != ctypes.sizeof(task)
-                or self.rusage(pid, 4, ctypes.byref(record)) != 0):
-            error = ctypes.get_errno()
-            raise OSError(error, f"cannot sample PID {pid}: {os.strerror(error)}")
-        return {"pid": pid, "rss_bytes": task.resident_size,
-                "rusage_resident_bytes": record.counters[6], "physical_footprint_bytes": record.counters[7],
-                "lifetime_peak_footprint_bytes": record.counters[28]}
-
-    def subtree(self, root):
-        result = [root]
-        children = (ctypes.c_int * 256)()
-        for pid in result:
-            n = self.children(pid, children, ctypes.sizeof(children))
-            if not 0 <= n < len(children):
-                raise RuntimeError(f"incomplete child process census for PID {pid}")
-            result.extend(child for child in children[:n] if child and child not in result)
-        return result
-
-
-class Samples:
-    def __init__(self, resident, provider_pid):
-        self.resident = resident
-        self.provider_pid = provider_pid
-        self.phase = "startup"
-        self.samples = []
-        self.available = threading.Condition()
-        self.error = None
-        self.stop = threading.Event()
-        self.thread = threading.Thread(target=self.watch)
-
-    def __enter__(self):
-        self.thread.start()
-        return self
-
-    def __exit__(self, exc_type, *_):
-        self.stop.set()
-        self.thread.join()
-        if self.error and exc_type is None:
-            raise self.error
-
-    def idle(self, phase):
-        self.phase = phase
-        time.sleep(IDLE_SECONDS)
-        self.ensure_samples()
-
-    def ensure_samples(self):
-        phase = self.phase
-        with self.available:
-            ready = self.available.wait_for(
-                lambda: self.error or sum(s["phase"] == phase for s in self.samples) >= 2, timeout=5)
-            if self.error:
-                raise self.error
-            if not ready:
-                raise TimeoutError(f"insufficient memory samples in {phase}")
-
-    def watch(self):
-        root_pid = self.resident.proc.pid
-        origin = time.monotonic()
-        try:
-            processes = DarwinProcesses()
-            while not self.stop.is_set():
-                start = time.monotonic()
-                phase = self.phase
-                measured = [processes.measure(pid) for pid in processes.subtree(root_pid)]
-                sample = {
-                    "t_s": round(start - origin, 6), "phase": phase,
-                    "product": measured, "product_rss_bytes": sum(p["rss_bytes"] for p in measured),
-                    "product_physical_footprint_bytes": sum(p["physical_footprint_bytes"] for p in measured),
-                    "fixture_provider": processes.measure(self.provider_pid), "model_pids": [],
-                    "test_driver_and_stdio_bridge": processes.measure(os.getpid()),
-                }
-                with self.available:
-                    self.samples.append(sample)
-                    self.available.notify_all()
-                self.stop.wait(max(0, INTERVAL - (time.monotonic() - start)))
-        except Exception as error:
-            with self.available:
-                self.error = error
-                self.available.notify_all()
-
-
 def metrics(samples):
     phases = {}
     for phase in dict.fromkeys(sample["phase"] for sample in samples):
@@ -298,6 +191,12 @@ def metrics(samples):
     }
 
 
+def fixture_snapshot(processes, resident_pid, provider_pid):
+    measured = [processes.measure(pid) for pid in processes.subtree(resident_pid)]
+    return {**product_totals(measured), "fixture_provider": processes.measure(provider_pid),
+            "model_pids": [], "test_driver_and_stdio_bridge": processes.measure(os.getpid())}
+
+
 def measured_run(package, output, port, provider_pid):
     output.mkdir()
     store = output / "store"
@@ -308,7 +207,7 @@ def measured_run(package, output, port, provider_pid):
         initial_pid = resident.proc.pid
         image = subprocess.check_output(["/bin/ps", "-ww", "-p", str(initial_pid), "-o", "comm="], text=True).strip()
         assert image == str(package / "bin/itonami-headless-fixture"), image
-        with Samples(resident, provider_pid) as observed:
+        with Samples(lambda processes: fixture_snapshot(processes, initial_pid, provider_pid)) as observed:
             resident.request("ok\tstatus\t0", "status")
             observed.idle("idle-zero")
             observed.phase = "open-one"
@@ -471,6 +370,7 @@ def main(package, output):
         "footprint_source": "proc_pid_rusage(RUSAGE_INFO_V4).ri_phys_footprint",
         "build": receipt,
         "measurement_source_sha256": digest(Path(__file__)),
+        "sampler_source_sha256": digest(Path(__file__).with_name("macos_headless_measurement.py")),
         "resident_artifact_sha256": digest(package / "bin/itonami-headless-fixture"),
         "loopback_fixture_port": port, "fixture_provider_pid": fixture.pid,
         "test_driver_and_stdio_bridge_pid": os.getpid(), "model_pids": [],
