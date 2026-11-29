@@ -8,6 +8,7 @@ const load = name => import(pathToFileURL(process.env[name]));
 const { makeFixture } = await load("DEV373_AUTHN_FIXTURE");
 const { delegatedInference } = await load("DEV373_VERIFIER_FIXTURE");
 const { fleetGatewayCompletion, isMacMiniModel } = await load("DEV373_CANONICAL_FLEET");
+const { servedModelReceiptCases } = await load("DEV373_RECEIPT_FIXTURES");
 const audience = "https://api.murakumo.cloud";
 const path = "/v1/chat/completions";
 const action = "inference:chat";
@@ -68,7 +69,6 @@ async function dispatch({ run, job, port, prompt, seconds, tokens }) {
       !Number.isInteger(port) || port < 1 || port > 65535 || seconds !== 3) {
     throw new Error("synthetic dispatch scope mismatch");
   }
-  let originModel;
   let executionPosts = 0;
   let otherCalls = 0;
   let healthCalls = 0;
@@ -88,11 +88,10 @@ async function dispatch({ run, job, port, prompt, seconds, tokens }) {
       if (new URL(url).pathname !== path || init.method !== "POST" || executionPosts++) {
         throw new Error("unexpected origin dispatch");
       }
-      const response = await originPost(port, init);
-      // The canonical fleet sets the public model from the request. Read the
-      // unmodified model on this same synthetic response before that mapping.
-      if (response.ok) originModel = (await response.clone().json()).model;
-      return response;
+      if (new Headers(init.headers).has("x-murakumo-served-model")) {
+        throw new Error("caller proof reached origin");
+      }
+      return originPost(port, init);
     } },
     OTHER: { async fetch(url) {
       if (new URL(url).pathname === "/health") {
@@ -110,22 +109,24 @@ async function dispatch({ run, job, port, prompt, seconds, tokens }) {
   });
   const request = new Request(audience + path, {
     method: "POST", signal: AbortSignal.timeout(seconds * 1000),
-    headers: { authorization: `Bearer ${decision.grant.token}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${decision.grant.token}`, "content-type": "application/json",
+      "x-murakumo-served-model": "caller-canary" },
     body: JSON.stringify({ model, max_tokens: tokens, messages: [{ role: "user", content: prompt }],
       stream: false }),
   });
   const response = await verifyAndRoute(request, env);
-  const body = response.ok ? await response.json() : null;
+  const body = await response.json();
   return { status: response.status, executionPosts, otherCalls, healthCalls,
-    // Refuse absence and disagreement, including when the public model was rewritten.
-    body: originModel === model && body?.model === originModel ? body : null,
-    node: response.headers.get("x-murakumo-node") };
+    body: response.ok ? body : null, headers: [...response.headers],
+    unknown: response.status === 502 && body.error?.code === "fleet_execution_unknown" &&
+      body.error.retryable === false };
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
   try {
     const input = JSON.parse(line);
-    const result = input.op === "resolve" ? await resolveGrant(input) : await dispatch(input);
+    const result = input.op === "fixtures" ? servedModelReceiptCases()
+      : input.op === "resolve" ? await resolveGrant(input) : await dispatch(input);
     process.stdout.write(JSON.stringify(result) + "\n");
   } catch {
     process.stdout.write('{"error":"fixed synthetic bridge failed"}\n');

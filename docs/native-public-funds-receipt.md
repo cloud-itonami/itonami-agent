@@ -79,8 +79,14 @@ The optional `--dev373` control drives the same native entry. Stage the
 fixture.
 
 Set `DEV373_AUTHN_FIXTURE` and `DEV373_VERIFIER_FIXTURE` to those staged
-modules. Set `DEV373_CANONICAL_FLEET` to Dev's fixed routing overlay
-(SHA-256 `ece35e0ce44aa39454a6c42ee3ddc554b9a743919d4e254665c2fc59a681a0a8`),
+modules. Set `DEV373_CANONICAL_FLEET` to `src/fleet_gateway_origin.js`
+at Dev's served-model head `1741001daea2747e2714e2ae75738816cd603512`.
+To reproduce it, archive parent `a19259c3bdfc3704f0c52af22d1a2a1cc714eab8`
+into a separate Git directory under `.agent-output` and check/apply the
+Dev patch with SHA-256
+`9c983672c5e36e2b828620c300283cbbc6065454bc5698a0ec7af4caa7d4eeda`.
+Run `node --test test/fleet_served_model.test.mjs` there and point
+`DEV373_RECEIPT_FIXTURES` to Dev's attached `receipt-fixtures.mjs`. Set
 `DEV373_KOTOBA_SRC` to Dev's pinned Kotoba extraction,
 `DEV373_NBB_INDEX` to the SCI fork at
 `1675e6aab65d5a99e37840cc5012bc2eca6f4a07` and `NODE_PATH` to the Dev
@@ -98,9 +104,12 @@ request for the logical public URL with one model, 32 output tokens and
 Exchange refusal, revocation and expiry result in zero origin traffic. A
 dropped response yields an unknown outcome with one origin attempt.
 
-The fixed fleet overlay writes the requested model into the public response.
-The test controller reads the original model at the synthetic origin boundary
-on the same attempt and requires agreement before passing the receipt to the
-native guest. Production acceptance requires authoritative actual-model
-evidence on the approved broker's response boundary. AWAI-131 and #26/#344
-still own the upstream host and broker registration.
+The fixed gateway verifies the original model at the synthetic origin
+boundary and returns `X-Murakumo-Served-Model` on the same successful JSON
+response. The controller requires one exact value under that
+case-insensitive name. Duplicate and comma-folded fields are ineligible.
+It passes the observed model and remaining same-attempt metadata to the
+native guest. The separate SSE fixture still exercises the existing
+development control. AWAI-131 and #26/#344 own the production host and
+broker registration. Production needs the served-model gateway contract
+on the approved path plus an independently approved live acceptance.

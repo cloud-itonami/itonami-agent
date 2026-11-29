@@ -82,11 +82,23 @@ def parse_stream(body):
     return observed, "".join(content)
 
 
-def completion(response, body):
+def served_model(status, media_type, headers, requested):
+    values = [value for name, value in headers if name.lower() == "x-murakumo-served-model"]
+    if (200 <= status <= 299 and media_type.partition(";")[0].strip().lower() == "application/json"
+            and values == [requested]):
+        return values[0]
+    return None
+
+
+def completion(response, body, *, model_proof=None):
     media_type = response.getheader("content-type", "").partition(";")[0].strip().lower()
     if media_type == "text/event-stream":
         data, answer = parse_stream(body)
+        observed_model = data.get("model")
     else:
+        if model_proof is None:
+            raise ValueError("missing served-model proof")
+        observed_model = model_proof
         data = json.loads(body.decode())
         if data.get("error"):
             raise ValueError("response error")
@@ -99,7 +111,7 @@ def completion(response, body):
     if not isinstance(usage, dict):
         raise ValueError("missing usage")
     values = [usage.get(key) for key in FIELDS]
-    fields = [data.get("id"), data.get("model"), response.getheader("x-murakumo-node"), data.get("finish")]
+    fields = [data.get("id"), observed_model, response.getheader("x-murakumo-node"), data.get("finish")]
     if (not isinstance(answer, str) or not answer.strip() or
             any(type(n) is not int or not 0 <= n < 10**10 for n in values) or
             any(not isinstance(f, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", f) for f in fields)):
@@ -119,7 +131,8 @@ def dispatch(port, seconds, tokens, prompt, stream):
         body = response.read(16385)
         if not 200 <= response.status <= 299 or len(body) > 16384:
             return None
-        return completion(response, body)
+        proof = served_model(response.status, response.getheader("content-type", ""), response.getheaders(), MODEL)
+        return completion(response, body, model_proof=proof)
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
         return None
     finally:
@@ -159,6 +172,14 @@ def check(package, root, case, bridge=None):
             if case != "json-missing-node":
                 self.send_header("X-Murakumo-Node", "loopback-node")
             self.send_header("X-Unrelated", "header-canary")
+            if bridge:
+                # The gateway must discard this untrusted origin value.
+                self.send_header("X-Murakumo-Served-Model", MODEL if case != "dev-json" else "forged-model")
+            elif not stream and case != "json-missing-proof":
+                value = "wrong-model" if case == "wrong-response-model" else MODEL
+                self.send_header("X-Murakumo-Served-Model", value)
+                if case == "json-duplicate-proof":
+                    self.send_header("x-murakumo-served-model", value)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8" if stream else "application/json")
             self.end_headers()
             if stream:
@@ -242,15 +263,22 @@ def check(package, root, case, bridge=None):
                                 remote = bridge(op="dispatch", run=run, job=job, port=port, prompt=prompt,
                                                 seconds=int(seconds), tokens=int(tokens))
                                 upstream = {k: remote[k] for k in ("status", "executionPosts", "otherCalls", "healthCalls")}
-                                assert upstream == {"status": 401 if no_origin else 502 if case == "dev-disconnect" else 201,
+                                unknown = case in {"dev-disconnect", "dev-model-mismatch", "dev-model-missing"}
+                                assert upstream == {"status": 401 if no_origin else 502 if unknown else 201,
                                                     "executionPosts": 0 if no_origin else 1, "otherCalls": 0,
                                                     "healthCalls": 0 if no_origin else 2}
+                                assert remote["unknown"] is unknown, case
                                 result = None
-                                if remote["body"] is not None:
+                                headers = dict(remote["headers"])
+                                if unknown:
+                                    assert "x-murakumo-served-model" not in headers
+                                proof = served_model(remote["status"], headers.get("content-type", ""),
+                                                     remote["headers"], MODEL)
+                                assert (proof == MODEL) is allowed
+                                if proof is not None:
                                     assert allowed
-                                    response_view = SimpleNamespace(status=remote["status"], getheader=lambda name, default=None:
-                                                                    remote["node"] if name == "x-murakumo-node" else default)
-                                    result = completion(response_view, json.dumps(remote["body"]).encode())
+                                    response_view = SimpleNamespace(status=remote["status"], getheader=headers.get)
+                                    result = completion(response_view, json.dumps(remote["body"]).encode(), model_proof=proof)
                             else:
                                 result = dispatch(port, int(seconds), int(tokens), prompt, stream)
                             response = ["unavailable"] if result is None else ["response", run, job, 1, *result]
@@ -300,7 +328,7 @@ def delegated_cases(package, out):
              "dev-disconnect", "dev-model-mismatch", "dev-model-missing"]
     command = ["node", str(ROOT / "test/native/dev373_public_funds_bridge.mjs")]
     names = ("PATH", "NODE_PATH", "DEV373_AUTHN_FIXTURE", "DEV373_VERIFIER_FIXTURE",
-             "DEV373_CANONICAL_FLEET", "DEV373_KOTOBA_SRC", "DEV373_NBB_INDEX")
+             "DEV373_CANONICAL_FLEET", "DEV373_KOTOBA_SRC", "DEV373_NBB_INDEX", "DEV373_RECEIPT_FIXTURES")
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True, bufsize=1,
                           env={key: os.environ[key] for key in names}) as proc:
@@ -310,11 +338,19 @@ def delegated_cases(package, out):
             if not select.select([proc.stdout], [], [], 15)[0]:
                 raise TimeoutError("fixed synthetic bridge unavailable")
             row = json.loads(proc.stdout.readline())
-            if "error" in row:
+            if isinstance(row, dict) and "error" in row:
                 raise RuntimeError(row["error"])
             return row
 
         try:
+            controls = bridge(op="fixtures")
+            assert len(controls) == 8
+            for control in controls:
+                result = served_model(control["status"], control["contentType"],
+                                      control["rawHeaders"], control["requestedModel"])
+                assert (result is not None) is control["eligible"], control["label"]
+                assert not control["retry"]
+            print("served-model consumer fixtures: 8 pass")
             return [check(package, out, case, bridge) for case in cases]
         finally:
             proc.terminate()
@@ -325,7 +361,8 @@ def main():
     package, out = map(lambda name: Path(name).resolve(), sys.argv[1:3])
     out.relative_to(ROOT / ".agent-output")
     out.mkdir(mode=0o700)
-    cases = ["json", "sse", "json-missing-node", "json-null-usage", "sse-missing-model", "sse-timings", "sse-conflict",
+    cases = ["json", "sse", "json-missing-node", "json-null-usage", "json-missing-proof", "json-duplicate-proof",
+             "sse-missing-model", "sse-timings", "sse-conflict",
              "sse-truncated", "redirect", "disconnect", "wrong-response-model", "receipt-wrong-run",
              "receipt-wrong-digest", "receipt-output-budget", "profile-mismatch", "profile-extra",
              "bad-input", "wrong-profile", "production",
