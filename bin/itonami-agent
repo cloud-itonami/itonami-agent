@@ -256,9 +256,23 @@ esac
 
 case "$1" in
   -p|--profile)
-    # A registered native authority and receipt port are required. Keep
-    # profile invocation text out of diagnostics on this closed route.
-    blocked 'profile on-demand'
+    # The release supplies the native host and its pin together. The host
+    # owns authority admission and receipt verification for each invocation.
+    [ "$#" -eq 4 ] && [ "$3" = -z ] || blocked 'profile on-demand'
+    product_host="$HERE/../headless-product/itonami-profile-host"
+    product_pin="$HERE/macos-headless-product-host.sha256"
+    [ -r "$HERE/macos-headless-resident-pins" ] &&
+      [ -f "$product_pin" ] && [ ! -L "$product_pin" ] && [ -r "$product_pin" ] || blocked 'profile on-demand'
+    IFS= read -r expected_host_sha < "$product_pin" ||
+      blocked 'profile on-demand (invalid product host pin)'
+    case "$expected_host_sha" in
+      *[!0123456789abcdef]*) blocked 'profile on-demand (invalid product host pin)' ;;
+    esac
+    . "$HERE/macos-headless-resident-pins"
+    [ "${#expected_host_sha}" -eq 64 ] &&
+      resident_image_pin "$product_host" "$expected_host_sha" 2>/dev/null ||
+      blocked 'profile on-demand (product host pin mismatch)'
+    exec "$product_host" "$@"
     ;;
   headless)
     if [ "${2:-}" = resident ]; then

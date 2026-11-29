@@ -1,9 +1,18 @@
 # AWAI-131 public-funds host policy
 
-The ordinary `itonami-agent -p awai-public-funds -z` entry returns 78 until
-an approved native authority and receipt port are installed. Its diagnostic
-omits the invocation arguments. The source package has no fixture switch,
-legacy dispatch, model override or credential discovery on this route.
+The ordinary `itonami-agent -p PROFILE -z INPUT` entry dispatches to the
+release-installed `headless-product/itonami-profile-host`. The release must
+install the host and a one-line SHA-256 pin in
+`bin/macos-headless-product-host.sha256` together in its trusted package.
+The launcher checks the pin and the native code signature before forwarding
+the invocation. A missing or invalid package exits 78 without printing the
+input. There is no environment-controlled host or fixture fallback.
+
+The native product host must enforce the registered profile scope and submit
+through the authenticated authority and receipt ports described below. The
+launcher verifies the local executable identity. Product registration and
+request authorization belong to the host, and a successful host process alone
+does not qualify an origin receipt.
 [Itonami #26](https://github.com/cloud-itonami/itonami-agent/pull/26) ·
 [AWAI-131](https://linear.app/kotobalabs/issue/AWAI-131)
 
