@@ -75,9 +75,11 @@ class DarwinProcesses:
 
 
 class Samples:
-    def __init__(self, collect, phase="startup"):
+    def __init__(self, collect, phase="startup", interval=INTERVAL):
         self.collect = collect
         self.phase = phase
+        self.interval = interval
+        self.origin = None
         self.samples = []
         self.available = threading.Condition()
         self.error = None
@@ -85,6 +87,7 @@ class Samples:
         self.thread = threading.Thread(target=self.watch)
 
     def __enter__(self):
+        self.origin = time.monotonic()
         self.thread.start()
         return self
 
@@ -104,24 +107,27 @@ class Samples:
         with self.available:
             ready = self.available.wait_for(
                 lambda: self.error or sum(s["phase"] == phase for s in self.samples) >= count,
-                timeout=max(5, count * INTERVAL * 2))
+                timeout=max(5, count * self.interval * 2))
             if self.error:
                 raise self.error
             if not ready:
                 raise TimeoutError(f"insufficient memory samples in {phase}")
 
+    def capture(self, processes, trigger):
+        phase, began = self.phase, time.monotonic()
+        sample = {"t_s": round(began - self.origin, 6), "phase": phase, "trigger": trigger,
+                  **self.collect(processes)}
+        with self.available:
+            self.samples.append(sample)
+            self.available.notify_all()
+
     def watch(self):
-        origin = time.monotonic()
         try:
             processes = DarwinProcesses()
             while not self.stop.is_set():
                 start = time.monotonic()
-                phase = self.phase
-                sample = {"t_s": round(start - origin, 6), "phase": phase, **self.collect(processes)}
-                with self.available:
-                    self.samples.append(sample)
-                    self.available.notify_all()
-                self.stop.wait(max(0, INTERVAL - (time.monotonic() - start)))
+                self.capture(processes, "interval")
+                self.stop.wait(max(0, self.interval - (time.monotonic() - start)))
         except Exception as error:
             with self.available:
                 self.error = error

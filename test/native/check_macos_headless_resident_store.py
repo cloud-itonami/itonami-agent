@@ -59,10 +59,15 @@ def main(build, output):
     check("a", "open", f"opened|{id_at(6)}|4|{id_at(6)}")
     check("b", "open", f"opened|{id_at(1)}|1|{id_at(1)}")
     launcher = ROOT / "bin/itonami-agent"
+    result = subprocess.run([launcher, "headless", "resident", output, ZERO],
+                            capture_output=True, text=True, timeout=5)
+    assert result.returncode == 78 and "explicit --staging-root" in result.stderr, result
+    observations.append({"scope": "unpackaged launcher", "response": "missing staging root", "exit": 78})
     for args, diagnostic in ((["relative-state", ZERO], "state path must be absolute"),
                              ([output, "bad"], "invalid state ID"),
                              ([output, ZERO], "candidate package missing")):
-        result = subprocess.run([launcher, "headless", "resident", *args], capture_output=True, text=True, timeout=5)
+        result = subprocess.run([launcher, "headless", "resident", *args, "--staging-root", output],
+                                capture_output=True, text=True, timeout=5)
         assert result.returncode == 78 and diagnostic in result.stderr, result
         observations.append({"scope": "unpackaged launcher", "response": diagnostic, "exit": 78})
     (output / "receipt.json").write_text(json.dumps({"scope": "FS35 consumer app data only", "build": receipt,

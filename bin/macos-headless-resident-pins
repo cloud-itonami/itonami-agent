@@ -1,11 +1,10 @@
 # Sourced by the launcher and build. This is the fixed-response Darwin candidate.
-resident_amu_revision=52794e0964e97d77792a828598979f0ae982816d
-resident_amu_cli_sha=db281962428f2fb4f44272fa2d432f2359df573f1ea7ede87bc86890714bdb4d
+resident_amu_revision=8d57273107772679171f81d0a6deb0f0269458b5
+resident_amu_cli_sha=685f3a0df0154f5e8e310255fcd1c9e41cfd3257b4b25db5f831b2ed94e3837c
 resident_amu_compiler_sha=c42113d89673128f99663f737361795c2112763fc9b8713862adab1bd35f3625
-resident_amu_packager_sha=b2214b5a6b8e992927f87ebadad6b98fd689c78a7fb6d991bfeba447a0c77a1d
-# This signed launcher rebuilds under /private/tmp. Keep the candidate entry
-# closed until a signed worktree-staging launcher is pinned with its contract.
-resident_amu_worktree_staging=0
+resident_amu_packager_sha=014ac2f49ef37de486cb44056265b7b52e4f4a24f995f2d09b8b4311a3539b84
+resident_amu_fixture_sha=a76f0fc7fac668c7994753240ae79dd3a2ed07b7a7181e840c5b23678d32d7fa
+resident_amu_receipt_sha=803574fe7140cc2b7e3daae3d990a49695f3fecb9f05b9d68cc1b073658f0602
 
 resident_sha256() {
   digest=$(/usr/bin/shasum -a 256 < "$1") || return 1

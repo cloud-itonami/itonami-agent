@@ -2,24 +2,28 @@
 """Exercise the packaged Itonami app using the pinned first-party Amu controller."""
 
 import argparse
+import errno
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import platform
 import struct
 import subprocess
 
 from check_macos_headless_fixture import dump, metrics
-from macos_headless_measurement import Samples
+from macos_headless_measurement import INTERVAL, DarwinProcesses, Samples, product_totals
 from measure_macos_headless_product import ProductCensus, sha256
 
 
 ROOT = Path(__file__).resolve().parents[2]
-AMU_REVISION = "52794e0964e97d77792a828598979f0ae982816d"
-CONTROLLER_SHA = "892116eac95a49d8fb15587cc8e71b380ab8a13adb3f213b2280cacfa9e6ec22"
-CLI_SHA = "db281962428f2fb4f44272fa2d432f2359df573f1ea7ede87bc86890714bdb4d"
+AMU_REVISION = "8d57273107772679171f81d0a6deb0f0269458b5"
+CONTROLLER_SHA = "10f99f1d2ac608959a9e52f252fb257fe068029a61faa37c955700361ac46914"
+CLI_SHA = "685f3a0df0154f5e8e310255fcd1c9e41cfd3257b4b25db5f831b2ed94e3837c"
 ANSWER = b"fixture answer".hex()
 ZERO_ID = "0" * 32
+STARTUP_INTERVAL = 0.02
 
 
 def first_party_controller(checkout):
@@ -40,7 +44,31 @@ def request_digest(prompt):
     return hashlib.sha256(header + payload).hexdigest()
 
 
+def startup_snapshot(processes, root_pid, pinned, resident_cdhash):
+    measured = []
+    try:
+        for pid in processes.subtree(root_pid):
+            image = Path(processes.executable(pid)).resolve()
+            if image in pinned:
+                role, digest = pinned[image]
+            elif pid != root_pid and processes.code_directory_hash(pid) == resident_cdhash:
+                role, digest = "resident", None
+            else:
+                role, digest = "startup_preflight", None
+            measured.append({**processes.measure(pid), "role": role, "image": image.name, "sha256": digest})
+    except OSError as error:
+        if error.errno not in (errno.ESRCH, errno.ENOENT):
+            raise
+        # A short-lived child can exit during the census. Keep the gap visible
+        # instead of counting a partial tree as a simultaneous total.
+        return {"incomplete_process_transition": True}
+    transient = [row for row in measured if row["role"] not in ("launcher_and_broker", "resident")]
+    return {**product_totals(measured), "transient_rss_bytes": sum(row["rss_bytes"] for row in transient),
+            "transient_footprint_bytes": sum(row["physical_footprint_bytes"] for row in transient)}
+
+
 def run(amu, package, output):
+    output.mkdir(mode=0o700)
     bundle = package / "headless-resident"
     launcher = package / "bin/itonami-agent"
     cli, guest = (bundle / name for name in ("amu-cli.macho", "resident.macho"))
@@ -50,16 +78,29 @@ def run(amu, package, output):
     assert sha256(launcher) == build["launcher_sha256"] and build["amu_launcher_and_broker_sha256"] == CLI_SHA
     census = ProductCensus([("launcher", cli, CLI_SHA), ("resident", guest, build["resident_sha256"])],
                            rebuilt_resident=True)
+    pinned = {cli: ("launcher_and_broker", CLI_SHA),
+              bundle / "amu-full-root.macho": ("rebuild_compiler", build["compiler_sha256"]),
+              bundle / "kotoba-packager-root.macho": ("rebuild_packager", build["packager_sha256"]),
+              Path("/usr/bin/codesign"): ("signature_tool", None)}
     state = output / "state"
+    stage = output / "stage"
+    stage.mkdir(mode=0o700)
     state_id = amu.initialize(cli, state)
     transcript = []
+    process_info = DarwinProcesses()
+
+    def application_head(session):
+        return state / amu.PROFILE / "app" / f"{session:032x}" / "data" / "head"
+
+    second_pending = application_head(2).with_name("pending")
 
     class Product(amu.Resident):
         def __init__(self, name):
             self.diagnostics = output / f"{name}.stderr"
             with self.diagnostics.open("wb") as log:
-                self.process = subprocess.Popen([launcher, "headless", "resident", state, state_id],
-                                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0)
+                self.process = subprocess.Popen([launcher, "headless", "resident", state, state_id, "--staging-root", stage],
+                                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0,
+                                                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
             self.pid = self.generation = None
             self.artifact = build["resident_sha256"]
 
@@ -80,44 +121,71 @@ def run(amu, package, output):
                      f"prepared|{identifier}|{prompt.encode().hex()}")
             return pair, prompt
 
-        def submit(self, session, number, question, history):
+        def submit(self, session, number, question, history, samples):
             pair, prompt = self.prepare(session, number, question, history)
             authority = self.approval(pair, prompt, request=request_digest(prompt))
             self.write(authority)
             self.expect(3, pair, b"")
             identifier = pair[16:].hex()
+            samples.capture(process_info, "before-input")
             self.send_input(pair, f"generate|{identifier}")
             result = amu.result_payload(self.expect(4, pair), 1)
+            samples.capture(process_info, "broker-commit")
             self.expect(9, pair, b"")
             self.expect(2, pair, b"")
             assert f"itonami:saved|{identifier}|{ANSWER}|7|1\n" in self.log(), self.log()
+            head = application_head(session)
+            expected = identifier + "\n" + "".join(f"{text.encode().hex()}|{ANSWER}\n" for text in [*history, question][-4:])
+            assert head.read_text() == expected
+            samples.capture(process_info, "guest-head")
+            result_path = output / f"turn-{number}.klr1"
+            result_path.write_bytes(result[4:])
             transcript.append({"pid": self.pid, "generation": self.generation, "pair": pair.hex(),
                                "authority_sha256": hashlib.sha256(authority).hexdigest(),
-                               "request_sha256": request_digest(prompt), "result_sha256": hashlib.sha256(result).hexdigest(),
-                               "usage": [7, 1]})
+                               "request_sha256": request_digest(prompt), "result_sha256": sha256(result_path),
+                               "guest_head_sha256": sha256(head), "broker_commit": True, "reply_sent": True,
+                               "usage": struct.unpack_from("<QQ", result, 36)})
             return authority, result
 
     with Product("initial") as current:
-        identity = current.start()
-        snapshot = lambda processes: census.collect(processes, current.pid, (current.process.pid,), ("launcher",))
-        with Samples(snapshot) as observed:
+        launcher_pid = current.process.pid
+        with Samples(lambda p: startup_snapshot(p, launcher_pid, pinned, census.resident_pin[1]),
+                     phase="rebuild-startup", interval=STARTUP_INTERVAL) as startup:
+            identity = current.start()
+        assert not list(stage.iterdir())
+
+        def snapshot(processes):
+            result = census.collect(processes, current.pid, (launcher_pid,), ("launcher",))
+            for row in result["product"]:
+                row["image"] = Path(row["image"]).name
+                if row["role"] == "launcher":
+                    row["role"] = "launcher_and_broker"
+            result["fixture_controller"] = processes.measure(os.getpid())
+            return result
+
+        with Samples(snapshot, phase="ready") as observed:
             observed.idle("idle-zero")
             current.app(1, 201, "open", f"opened|{ZERO_ID}|0|")
             observed.idle("idle-one-open")
             observed.phase = "turn-one"
-            old_grant, _ = current.submit(1, 1, "Keep Alpha.", [])
+            old_grant, _ = current.submit(1, 1, "Keep Alpha.", [], observed)
             observed.ensure_samples()
             observed.phase = "turn-two"
-            _, completion = current.submit(1, 2, "Summarize Alpha.", ["Keep Alpha."])
+            _, completion = current.submit(1, 2, "Summarize Alpha.", ["Keep Alpha."], observed)
             observed.ensure_samples()
             observed.idle("idle-one-after-two")
             current.app(2, 202, "open", f"opened|{ZERO_ID}|0|")
+            current.prepare(2, 1, "Keep Beta.", [])
+            current.app(1, 203, "open", f"opened|{2:032x}|2|{2:032x}")
+            current.app(2, 204, "open", f"opened|{ZERO_ID}|0|{1:032x}")
             observed.idle("idle-two-open")
-            current.submit(2, 1, "Keep Beta.", [])
-            observed.idle("idle-two-after-turn")
         current.write(old_grant)
         current.expect(5, amu.ids(1, 1), amu.u32(6))
-        current.calls(3)
+        current.calls(2)
+        original_heads = (application_head(1).read_bytes(), application_head(2).exists())
+        pending_sha = sha256(second_pending)
+        assert second_pending.read_text() == f"{1:032x}|{b'Keep Beta.'.hex()}"
+        assert not original_heads[1]
         current.kill()
 
     with Product("restarted") as current:
@@ -127,17 +195,18 @@ def run(amu, package, output):
         current.expect(5, amu.ids(1, 1), amu.u32(1))
         current.calls(0)
         current.app(1, 203, "open", f"opened|{2:032x}|2|{2:032x}")
-        current.app(2, 204, "open", f"opened|{1:032x}|1|{1:032x}")
+        current.app(2, 204, "open", f"opened|{ZERO_ID}|0|{1:032x}")
+        current.prepare(2, 1, "Keep Beta.", [])
         pair = amu.ids(1, 2)
         current.lookup(pair, 10, completion)
-        current.write(amu.controller_record(4, pair))
-        current.expect(11, pair, b"")
-        current.expect(2, pair, b"")
-        assert f"itonami:already-applied|{pair[16:].hex()}\n" in current.log()
+        for _ in range(2):
+            current.write(amu.controller_record(4, pair))
+            current.expect(11, pair, b"")
+            current.expect(2, pair, b"")
+        assert current.log().count(f"itonami:already-applied|{pair[16:].hex()}\n") == 2
+        assert (application_head(1).read_bytes(), application_head(2).exists()) == original_heads
+        assert sha256(second_pending) == pending_sha
         current.calls(0)
-        current.submit(1, 3, "Resume Alpha.", ["Keep Alpha.", "Summarize Alpha."])
-        current.submit(2, 2, "Resume Beta.", ["Keep Beta."])
-        current.calls(2)
         current.finish(0, eof=True)
 
     for case, session in (("missing", 3), ("denied", 4)):
@@ -163,13 +232,31 @@ def run(amu, package, output):
         current.finish(0, eof=True)
 
     census.verify_unchanged()
-    (output / "samples.jsonl").write_text("".join(json.dumps(row) + "\n" for row in observed.samples))
-    dump(output / "summary.json", {"scope": "pre-release fixed-response product candidate", "build": build,
-                                  "launcher_and_broker_sha256": CLI_SHA, "upstream_receipt_sha256": receipt_sha,
-                                  "initial": identity, "restarted": restarted, "phase_samples": metrics(observed.samples),
-                                  "turns": transcript, "zero_dispatch_controls": ["same-generation replay", "old-generation replay",
-                                      "missing authority", "denied request", "recovery delivery", "refusal restart"]})
+    assert not list(stage.iterdir())
+    assert len({turn["authority_sha256"] for turn in transcript}) == 2
+    for name, samples in (("samples.jsonl", observed.samples), ("startup-samples.jsonl", startup.samples)):
+        (output / name).write_text("".join(json.dumps(row) + "\n" for row in sorted(samples, key=lambda row: row["t_s"])))
+    startup_complete = [row for row in startup.samples if "product" in row]
+    summary = {
+        "scope": "pre-release fixed-response product candidate", "build": build,
+        "launcher_and_broker_sha256": CLI_SHA, "upstream_receipt_sha256": receipt_sha,
+        "initial": identity, "initial_launcher_and_broker_pid": launcher_pid,
+        "restarted": restarted, "phase_samples": metrics(observed.samples),
+        "independent_session_pending_sha256": pending_sha,
+        "startup": {
+            "interval_seconds": STARTUP_INTERVAL, "samples": len(startup_complete),
+            "incomplete": len(startup.samples) - len(startup_complete),
+            "observed_rss_peak_bytes": max(row["product_rss_bytes"] for row in startup_complete),
+            "observed_footprint_peak_bytes": max(row["product_physical_footprint_bytes"] for row in startup_complete),
+            "observed_transient_rss_peak_bytes": max(row["transient_rss_bytes"] for row in startup_complete),
+        },
+        "turns": transcript, "provider_calls": 2,
+        "zero_dispatch_controls": ["same-generation replay", "old-generation replay", "missing authority",
+                                   "denied request", "recovery delivery twice", "refusal restart"],
+    }
+    dump(output / "summary.json", summary)
     print(f"PASS candidate product entry and fixed-response controls ({output})")
+    return summary
 
 
 if __name__ == "__main__":
@@ -177,8 +264,19 @@ if __name__ == "__main__":
     parser.add_argument("amu_checkout", type=Path)
     parser.add_argument("package", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--runs", type=int, default=3)
     args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("provide at least one run")
     output = args.output.resolve()
     assert (ROOT / ".agent-output") in output.parents
     output.mkdir(mode=0o700)
-    run(first_party_controller(args.amu_checkout.resolve()), args.package.resolve(), output)
+    upstream = first_party_controller(args.amu_checkout.resolve())
+    runs = [run(upstream, args.package.resolve(), output / f"run-{number}") for number in range(1, args.runs + 1)]
+    passed = all(item["phase_samples"]["idle_one_under_20m_observed"] for item in runs)
+    dump(output / "summary.json", {"idle_gate_max_bytes": 20_000_000, "product_idle_gate_passed": passed,
+                                  "host": platform.node(), "architecture": platform.machine(),
+                                  "os": subprocess.check_output(["/usr/bin/sw_vers"], text=True).strip(),
+                                  "python": platform.python_version(), "ready_sampling_interval_seconds": INTERVAL,
+                                  "controller_sha256": sha256(Path(__file__)), "runs": runs})
+    print(f"{'PASS' if passed else 'FAIL'} 20,000,000-byte one-session idle RSS gate ({len(runs)} runs)")

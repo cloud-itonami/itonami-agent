@@ -23,13 +23,8 @@ bundle=""
 amu_receipt_sha=""
 if [ "$#" -eq 3 ]; then
   bundle=$(CDPATH= cd -- "$3" && pwd -P)
-  jq -e --arg rev "$resident_amu_revision" --arg cli "$resident_amu_cli_sha" \
-    --arg compiler "$resident_amu_compiler_sha" --arg packager "$resident_amu_packager_sha" \
-    '.schema == "amu.darwin-resident.fixture.v1" and .sourceRevision == $rev and .provider == "synthetic-v1" and
-     .artifacts.launcherAndBroker.sha256 == $cli and .artifacts.compiler.sha256 == $compiler and
-     .artifacts.packager.sha256 == $packager and .artifacts.resident.file == "resident.macho"' \
-     "$bundle/receipt.json" >/dev/null && resident_toolchain_pins "$bundle" &&
-    resident_image_pin "$bundle/resident.macho" "$(jq -er '.artifacts.resident.sha256' "$bundle/receipt.json")" || {
+  [ "$(resident_sha256 "$bundle/receipt.json")" = "$resident_amu_receipt_sha" ] &&
+    resident_toolchain_pins "$bundle" && resident_image_pin "$bundle/resident.macho" "$resident_amu_fixture_sha" || {
       printf '%s\n' 'candidate host bundle differs from the exact upstream artifact' >&2
       exit 2
     }
