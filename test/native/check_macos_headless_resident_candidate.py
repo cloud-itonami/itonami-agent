@@ -12,18 +12,23 @@ import platform
 import struct
 import subprocess
 
+from statistics import median
+
 from check_macos_headless_fixture import dump, metrics
 from macos_headless_measurement import INTERVAL, DarwinProcesses, Samples, product_totals
 from measure_macos_headless_product import ProductCensus, sha256
 
 
 ROOT = Path(__file__).resolve().parents[2]
-AMU_REVISION = "8d57273107772679171f81d0a6deb0f0269458b5"
-CONTROLLER_SHA = "10f99f1d2ac608959a9e52f252fb257fe068029a61faa37c955700361ac46914"
-CLI_SHA = "685f3a0df0154f5e8e310255fcd1c9e41cfd3257b4b25db5f831b2ed94e3837c"
+AMU_REVISION = "257586f2b03513b4ed2fbdc6edcdb5ac3341eba6"
+CONTROLLER_SHA = "a9bb4c509f03e8ea120d96a5436280d4fc686630d67017b672c1a1d79ef65e3d"
+CLI_SHA = "745a688ca63f34ae9b95f844ba665ebbbe939ecab5b06b5ecf2db5fa31ba2b4d"
 ANSWER = b"fixture answer".hex()
 ZERO_ID = "0" * 32
 STARTUP_INTERVAL = 0.02
+SCALE_COUNTS = (0, 1, 10, 100)
+SCALE_TURNS = 8
+SCALE_QUESTION = "Record the synthetic assembly label."
 
 
 def first_party_controller(checkout):
@@ -67,7 +72,7 @@ def startup_snapshot(processes, root_pid, pinned, resident_cdhash):
             "transient_footprint_bytes": sum(row["physical_footprint_bytes"] for row in transient)}
 
 
-def run(amu, package, output):
+def run(amu, package, output, sessions=None):
     output.mkdir(mode=0o700)
     bundle = package / "headless-resident"
     launcher = package / "bin/itonami-agent"
@@ -164,28 +169,20 @@ def run(amu, package, output):
             return result
 
         with Samples(snapshot, phase="ready") as observed:
-            observed.idle("idle-zero")
-            current.app(1, 201, "open", f"opened|{ZERO_ID}|0|")
-            observed.idle("idle-one-open")
-            observed.phase = "turn-one"
-            old_grant, _ = current.submit(1, 1, "Keep Alpha.", [], observed)
-            observed.ensure_samples()
-            observed.phase = "turn-two"
-            _, completion = current.submit(1, 2, "Summarize Alpha.", ["Keep Alpha."], observed)
-            observed.ensure_samples()
-            observed.idle("idle-one-after-two")
-            current.app(2, 202, "open", f"opened|{ZERO_ID}|0|")
-            current.prepare(2, 1, "Keep Beta.", [])
-            current.app(1, 203, "open", f"opened|{2:032x}|2|{2:032x}")
-            current.app(2, 204, "open", f"opened|{ZERO_ID}|0|{1:032x}")
-            observed.idle("idle-two-open")
-        current.write(old_grant)
-        current.expect(5, amu.ids(1, 1), amu.u32(6))
-        current.calls(2)
-        original_heads = (application_head(1).read_bytes(), application_head(2).exists())
-        pending_sha = sha256(second_pending)
-        assert second_pending.read_text() == f"{1:032x}|{b'Keep Beta.'.hex()}"
-        assert not original_heads[1]
+            if sessions is None:
+                old_grant, completion, original_heads, pending_sha = acceptance(
+                    current, observed, application_head, second_pending, amu)
+            else:
+                scale = measure_scale(current, observed, process_info, application_head, sessions)
+        if sessions is not None:
+            current.calls(SCALE_TURNS)
+            current.finish(0, eof=True)
+            assert not list(stage.iterdir())
+            census.verify_unchanged()
+            scale.update(build=build, startup=startup_metrics(startup.samples), turns=transcript)
+            write_samples(output, observed.samples, startup.samples)
+            dump(output / "summary.json", scale)
+            return scale
         current.kill()
 
     with Product("restarted") as current:
@@ -234,22 +231,13 @@ def run(amu, package, output):
     census.verify_unchanged()
     assert not list(stage.iterdir())
     assert len({turn["authority_sha256"] for turn in transcript}) == 2
-    for name, samples in (("samples.jsonl", observed.samples), ("startup-samples.jsonl", startup.samples)):
-        (output / name).write_text("".join(json.dumps(row) + "\n" for row in sorted(samples, key=lambda row: row["t_s"])))
-    startup_complete = [row for row in startup.samples if "product" in row]
+    write_samples(output, observed.samples, startup.samples)
     summary = {
         "scope": "pre-release fixed-response product candidate", "build": build,
         "launcher_and_broker_sha256": CLI_SHA, "upstream_receipt_sha256": receipt_sha,
         "initial": identity, "initial_launcher_and_broker_pid": launcher_pid,
         "restarted": restarted, "phase_samples": metrics(observed.samples),
-        "independent_session_pending_sha256": pending_sha,
-        "startup": {
-            "interval_seconds": STARTUP_INTERVAL, "samples": len(startup_complete),
-            "incomplete": len(startup.samples) - len(startup_complete),
-            "observed_rss_peak_bytes": max(row["product_rss_bytes"] for row in startup_complete),
-            "observed_footprint_peak_bytes": max(row["product_physical_footprint_bytes"] for row in startup_complete),
-            "observed_transient_rss_peak_bytes": max(row["transient_rss_bytes"] for row in startup_complete),
-        },
+        "independent_session_pending_sha256": pending_sha, "startup": startup_metrics(startup.samples),
         "turns": transcript, "provider_calls": 2,
         "zero_dispatch_controls": ["same-generation replay", "old-generation replay", "missing authority",
                                    "denied request", "recovery delivery twice", "refusal restart"],
@@ -259,12 +247,128 @@ def run(amu, package, output):
     return summary
 
 
+def acceptance(current, observed, application_head, second_pending, amu):
+    observed.idle("idle-zero")
+    current.app(1, 201, "open", f"opened|{ZERO_ID}|0|")
+    observed.idle("idle-one-open")
+    observed.phase = "turn-one"
+    old_grant, _ = current.submit(1, 1, "Keep Alpha.", [], observed)
+    observed.ensure_samples()
+    observed.phase = "turn-two"
+    _, completion = current.submit(1, 2, "Summarize Alpha.", ["Keep Alpha."], observed)
+    observed.ensure_samples()
+    observed.idle("idle-one-after-two")
+    current.app(2, 202, "open", f"opened|{ZERO_ID}|0|")
+    current.prepare(2, 1, "Keep Beta.", [])
+    current.app(1, 203, "open", f"opened|{2:032x}|2|{2:032x}")
+    current.app(2, 204, "open", f"opened|{ZERO_ID}|0|{1:032x}")
+    observed.idle("idle-two-open")
+    current.write(old_grant)
+    current.expect(5, amu.ids(1, 1), amu.u32(6))
+    current.calls(2)
+    original_heads = (application_head(1).read_bytes(), application_head(2).exists())
+    pending_sha = sha256(second_pending)
+    assert second_pending.read_text() == f"{1:032x}|{b'Keep Beta.'.hex()}"
+    assert not original_heads[1]
+    return old_grant, completion, original_heads, pending_sha
+
+
+def write_samples(output, steady, startup):
+    for name, samples in (("samples.jsonl", steady), ("startup-samples.jsonl", startup)):
+        (output / name).write_text("".join(json.dumps(row) + "\n" for row in sorted(samples, key=lambda row: row["t_s"])))
+
+
+def startup_metrics(samples):
+    complete = [row for row in samples if "product" in row]
+    stages = {}
+    for row in complete:
+        roles = {process["role"] for process in row["product"]}
+        stage = next((name for name in ("resident", "signature_tool", "rebuild_packager", "rebuild_compiler",
+                                        "launcher_and_broker") if name in roles), "startup_preflight")
+        summary = stages.setdefault(stage, {"samples": 0, "rss_peak_bytes": 0, "footprint_peak_bytes": 0})
+        summary["samples"] += 1
+        summary["rss_peak_bytes"] = max(summary["rss_peak_bytes"], row["product_rss_bytes"])
+        summary["footprint_peak_bytes"] = max(summary["footprint_peak_bytes"], row["product_physical_footprint_bytes"])
+    return {
+        "interval_seconds": STARTUP_INTERVAL, "samples": len(complete), "incomplete": len(samples) - len(complete),
+        "observed_role_phases": stages,
+        "observed_rss_peak_bytes": max(row["product_rss_bytes"] for row in complete),
+        "observed_footprint_peak_bytes": max(row["product_physical_footprint_bytes"] for row in complete),
+        "observed_transient_rss_peak_bytes": max(row["transient_rss_bytes"] for row in complete),
+    }
+
+
+def measure_scale(current, samples, processes, application_head, sessions):
+    samples.idle("scale-ready-zero")
+    enrollment_rss = [samples.capture(processes, "enrollment-0")["product_rss_bytes"]]
+    samples.phase = "scale-enroll"
+    for session in range(1, sessions + 1):
+        current.prepare(session, 1, SCALE_QUESTION, [])
+        pending = application_head(session).with_name("pending")
+        assert pending.read_text() == f"{1:032x}|{SCALE_QUESTION.encode().hex()}"
+        assert not application_head(session).exists()
+        enrollment_rss.append(samples.capture(processes, f"enrollment-{session}")["product_rss_bytes"])
+    samples.idle("scale-idle")
+
+    # Move the same eight-turn workload through one probe at every N. The
+    # first enrolled session is the probe, or a new session if N is zero.
+    samples.phase = "scale-active"
+    history = []
+    for number in range(1, SCALE_TURNS + 1):
+        current.submit(1, number, SCALE_QUESTION, history, samples)
+        history = [*history, SCALE_QUESTION][-4:]
+    samples.idle("scale-post-load-idle")
+    for session in range(2, sessions + 1):
+        assert not application_head(session).exists()
+        assert application_head(session).with_name("pending").read_text() == f"{1:032x}|{SCALE_QUESTION.encode().hex()}"
+
+    def phase(label):
+        rows = [row for row in samples.samples if row["phase"] == label]
+        return {"samples": len(rows), "rss_median_bytes": median(row["product_rss_bytes"] for row in rows),
+                "rss_peak_bytes": max(row["product_rss_bytes"] for row in rows),
+                "footprint_median_bytes": median(row["product_physical_footprint_bytes"] for row in rows),
+                "footprint_peak_bytes": max(row["product_physical_footprint_bytes"] for row in rows)}
+
+    return {
+        "sessions_at_idle": sessions, "sessions_during_active_load": max(1, sessions),
+        "max_simultaneous_requests": 1, "active_turns": SCALE_TURNS, "active_sessions": 1,
+        "resident_pid": current.pid, "launcher_and_broker_pid": current.process.pid,
+        "zero": phase("scale-ready-zero"), "idle": phase("scale-idle"), "active": phase("scale-active"),
+        "post_load_idle": phase("scale-post-load-idle"), "enrollment_rss_bytes": enrollment_rss,
+        "largest_observed_enrollment_step_bytes": max((b - a for a, b in zip(enrollment_rss, enrollment_rss[1:])), default=0),
+    }
+
+
+def scale_trials(upstream, package, output, repeat):
+    trials = []
+    for number in range(1, repeat + 1):
+        rows = [run(upstream, package, output / f"trial-{number}-sessions-{sessions}", sessions) for sessions in SCALE_COUNTS]
+        trials.append({"measurements": rows,
+                       "bands": [session_cost(a, b) for a, b in zip(rows, rows[1:])],
+                       "overall": [session_cost(rows[0], row) for row in rows[1:]]})
+    cap = 1_000_000
+    passed = all(value < cap for trial in trials for row in (*trial["bands"], *trial["overall"])
+                 for key, value in row.items() if key.endswith("_rss_per_added_session")) and all(
+        row["largest_observed_enrollment_step_bytes"] < cap for trial in trials for row in trial["measurements"])
+    print(f"{'PASS' if passed else 'FAIL'} observed per-added-session RSS < {cap} B ({repeat} trials)")
+    return {"strict_rss_per_added_session_limit_bytes": cap, "observed_gate_passed": passed, "trials": trials}
+
+
+def session_cost(left, right):
+    start, end = left["sessions_at_idle"], right["sessions_at_idle"]
+    return {"from": start, "to": end, **{
+        f"{phase}_rss_per_added_session": (right[phase][metric] - left[phase][metric]) / (end - start)
+        for phase, metric in (("idle", "rss_median_bytes"), ("active", "rss_peak_bytes"),
+                              ("post_load_idle", "rss_median_bytes"))}}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("amu_checkout", type=Path)
     parser.add_argument("package", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--scale", action="store_true", help="measure 0/1/10/100 isolated sessions in each trial")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("provide at least one run")
@@ -272,6 +376,9 @@ if __name__ == "__main__":
     assert (ROOT / ".agent-output") in output.parents
     output.mkdir(mode=0o700)
     upstream = first_party_controller(args.amu_checkout.resolve())
+    if args.scale:
+        dump(output / "summary.json", scale_trials(upstream, args.package.resolve(), output, args.runs))
+        raise SystemExit(0)
     runs = [run(upstream, args.package.resolve(), output / f"run-{number}") for number in range(1, args.runs + 1)]
     passed = all(item["phase_samples"]["idle_one_under_20m_observed"] for item in runs)
     dump(output / "summary.json", {"idle_gate_max_bytes": 20_000_000, "product_idle_gate_passed": passed,

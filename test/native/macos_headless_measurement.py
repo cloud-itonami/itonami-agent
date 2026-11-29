@@ -120,6 +120,7 @@ class Samples:
         with self.available:
             self.samples.append(sample)
             self.available.notify_all()
+        return sample
 
     def watch(self):
         try:

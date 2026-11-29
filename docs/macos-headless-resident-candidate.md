@@ -8,13 +8,13 @@ per-turn admission and provider journal. The fixture-stdio route remains
 separate. There is no provider selection, credential path, optional connector
 initialization, or legacy runtime fallback in this candidate.
 
-The build pin is Amu `8d57273107772679171f81d0a6deb0f0269458b5`. This revision
-signs the resident with fixed 4,096-byte CodeDirectory pages and qualifies
-explicit Darwin worktree staging in the producer fixture. The controller
-exercises a pre-release fixed-response profile. Real inference stays open.
-[Amu PR](https://github.com/kotoba-lang/amu/pull/1904) ·
-[Exact wire contract](https://github.com/kotoba-lang/amu/blob/8d57273107772679171f81d0a6deb0f0269458b5/docs/native-llm-wire-v1.md#darwin-resident-v1-proposal) ·
-[Staging contract](https://github.com/kotoba-lang/amu/blob/8d57273107772679171f81d0a6deb0f0269458b5/docs/native-public-entry.md#explicit-resident-staging-root-proposal)
+The build pin is Amu `257586f2b03513b4ed2fbdc6edcdb5ac3341eba6`. Its launcher
+and packager release the verified rebuild's dead vector pages before serving
+the broker. The runtime keeps explicit Darwin worktree staging and fixed
+4,096-byte CodeDirectory signing pages. The test controller exercises the
+pre-release fixed-response provider. [Amu PR](https://github.com/kotoba-lang/amu/pull/1905) ·
+[Exact wire contract](https://github.com/kotoba-lang/amu/blob/257586f2b03513b4ed2fbdc6edcdb5ac3341eba6/docs/native-llm-wire-v1.md#darwin-resident-v1-proposal) ·
+[Staging contract](https://github.com/kotoba-lang/amu/blob/257586f2b03513b4ed2fbdc6edcdb5ac3341eba6/docs/native-public-entry.md#explicit-resident-staging-root-proposal)
 
 ## Local build and independent controls
 
@@ -29,7 +29,7 @@ git init "$amu"
 git -C "$amu" remote add origin https://github.com/kotoba-lang/amu.git
 git -C "$amu" sparse-checkout set --no-cone '/seed/bootstrap/aarch64-macos/*.macho' \
   '/scripts/seed/check-macos-resident.py'
-git -C "$amu" fetch --depth=1 --filter=blob:none origin 8d57273107772679171f81d0a6deb0f0269458b5
+git -C "$amu" fetch --depth=1 --filter=blob:none origin 257586f2b03513b4ed2fbdc6edcdb5ac3341eba6
 git -C "$amu" checkout --detach FETCH_HEAD
 bin/build-macos-headless-resident "$amu" "$PWD/.agent-output/resident-build"
 python3 test/native/check_macos_headless_resident_store.py \
@@ -73,11 +73,11 @@ journal and the app head have independent commit and recovery boundaries.
 
 ## Candidate artifact and scoped launch gate
 
-Obtain the named artifact from the exact producer run at `8d572731` and verify
+Obtain the named artifact from the exact producer run at `257586f` and verify
 its archive before extracting. The builder checks the exact upstream receipt
 and strict signatures and SHA-256 pins for all four native roles. The producer
 fixture resident establishes producer evidence. The Itonami resident is rebuilt
-from this repository and has its own hash. [Producer artifact](https://github.com/kotoba-lang/amu/actions/runs/46241899546/artifacts/15303025684)
+from this repository and has its own hash. [Producer artifact](https://github.com/kotoba-lang/amu/actions/runs/46245327024/artifacts/15303059681)
 
 The optional third build argument is the extracted matching artifact directory.
 The build checks it and stages `bin/itonami-agent` and `headless-resident/`
@@ -93,11 +93,11 @@ The product entry forwards `--staging-root` and requires the flag before it
 can exec. Startup readiness follows cleanup of the signed rebuild child.
 
 ```sh
-bundle="$PWD/.agent-output/amu-bundle-8d572731"
+bundle="$PWD/.agent-output/amu-bundle-257586f"
 mkdir -m 700 "$bundle"
-gh run download 46241899546 -R kotoba-lang/amu \
-  --name darwin-resident-8d57273107772679171f81d0a6deb0f0269458b5 --dir "$bundle"
-printf '%s  %s\n' a6325f44a39e877c5d9c19b8eb8afb7d6a11fbf8fb303c4508d494cca107cc37 \
+gh run download 46245327024 -R kotoba-lang/amu \
+  --name darwin-resident-257586f2b03513b4ed2fbdc6edcdb5ac3341eba6 --dir "$bundle"
+printf '%s  %s\n' a849ded613f5ea7e5d389eaac3da104cee384a146841474889197ce382914507 \
   "$bundle/darwin-resident-arm64.tar.gz" | /usr/bin/shasum -a 256 -c -
 /usr/bin/tar -xf "$bundle/darwin-resident-arm64.tar.gz" -C "$bundle"
 bin/build-macos-headless-resident "$amu" "$PWD/.agent-output/resident-package" "$bundle"
@@ -122,10 +122,28 @@ samples that include all observed descendants and report transient rebuild and
 signing work separately. Raw rows flag process transitions that prevented a
 complete census. Observed peaks are sample maxima.
 
-The current fixed-response product passes the functional checks and exceeds the
-20,000,000-byte one-session idle limit. The persistent Amu launcher and broker
-dominates RSS, including when it launches the independent producer fixture.
-The supported memory gate needs a signed upstream host that releases or
-isolates startup working memory while preserving artifact identity and broker
-semantics. The approved real-provider comparison and the `awai-public-funds`
-adapter contract remain pending. [Acceptance evidence slots](macos-headless-product-acceptance.md)
+The prior pinned product measured 120,619,008 bytes at one-session idle. This
+pin reduces the ready process tree through startup page reclamation. The
+separate startup role observations still include whole-file pin checks and
+signed rebuild activity. [Upstream allocation diagnosis](https://github.com/kotoba-lang/amu/blob/257586f2b03513b4ed2fbdc6edcdb5ac3341eba6/docs/evidence/darwin-resident-rss-20261129/README.md#allocation-diagnosis)
+
+## Isolated-session scaling
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 test/native/check_macos_headless_resident_candidate.py \
+  "$amu" .agent-output/resident-package .agent-output/resident-scale --scale --runs 3
+```
+
+Each trial starts fresh processes and state for 0, 1, 10 and 100 sessions. Each
+enrolled session has the same size of independent pending state. The active
+probe performs eight sequential fixed-response turns in session 1 for every
+configuration, creating the probe session after the 0-session idle measurement.
+The maximum concurrency is one request. At 100 sessions this uses 124 of the
+192 allowed controller records. The sweep reports idle median, active observed
+peak, post-load idle median, physical footprint, aggregate and band-specific
+RSS per added session, and the largest RSS rise between successive enrollments.
+These are process-memory observations for that workload and concurrency.
+
+The pinned native entry exposes only its fixed synthetic provider. There is no
+approved real-model loopback entry or `awai-public-funds` adapter in this package.
+[Acceptance evidence slots](macos-headless-product-acceptance.md)
