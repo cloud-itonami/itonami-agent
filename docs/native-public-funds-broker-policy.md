@@ -49,15 +49,15 @@ their current contract.
 
 | Input | Fixed identity |
 | --- | --- |
-| Itonami Bots normal-entry fixture | #27 `09a58992b4f555a9948759f530763f616b0befb6`, signed guest SHA-256 `db6ca3ab4969ad63f8dea6f0a87354a14d3ee4bc54fc03b655e7adbcd46795c1` |
+| Itonami Bots normal-entry fixture | #27 `b8cd582e21f449d9e6ccd7d898a35e507ece56d2`, signed guest SHA-256 `db6ca3ab4969ad63f8dea6f0a87354a14d3ee4bc54fc03b655e7adbcd46795c1` |
 | Dev Authn and verifier | `a7f46ec5cd046d1be6d67415c6b8d0e4491e5eef` and `45a35035ef6228ac14524a2ce9b7ca47d1ac7ca1` |
-| Dev routing overlay | SHA-256 `ece35e0ce44aa39454a6c42ee3ddc554b9a743919d4e254665c2fc59a681a0a8` for the original mixed fixture |
+| Historical Dev routing overlay | SHA-256 `ece35e0ce44aa39454a6c42ee3ddc554b9a743919d4e254665c2fc59a681a0a8` for the original #27 `09a58992` combination |
 | Dev Served-Model candidate | `1741001daea2747e2714e2ae75738816cd603512`; patch SHA-256 `9c983672c5e36e2b828620c300283cbbc6065454bc5698a0ec7af4caa7d4eeda`; consumer examples SHA-256 `56bd1edcfa1075dc67b62ae73e6e91ab1e572097b9bbc63e7f9d093c886b4e2a` |
 
-The mixed-input fixture uses the exact #27 commands and its fixed Dev
-modules. Node and SCI run only the external test controller. The fixtures
-use isolated loopback and do not register a resolver or make public POSTs.
-[Fixed #27 procedure](https://github.com/cloud-itonami/itonami-agent/blob/09a58992b4f555a9948759f530763f616b0befb6/docs/native-public-funds-receipt.md)
+The current mixed-input fixture uses #27's unchanged tests from `b8cd582e`
+and Dev's fixed Served-Model candidate. Node and SCI run only the external
+test controller. The fixtures use isolated loopback and do not register a
+resolver or make public POSTs. [Fixed #27 procedure](https://github.com/cloud-itonami/itonami-agent/blob/b8cd582e21f449d9e6ccd7d898a35e507ece56d2/docs/native-public-funds-receipt.md)
 
 ## Native check
 
