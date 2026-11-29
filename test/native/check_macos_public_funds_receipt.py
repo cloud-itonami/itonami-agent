@@ -163,15 +163,22 @@ def check(package, root, case):
     store = root / case
     store.mkdir(mode=0o700)
     profile = store / "profiles" / "awai-public-funds"
-    shutil.copytree(ROOT / "itonami/profiles/awai-public-funds", profile)
+    source = ROOT / "itonami/profiles/awai-public-funds"
+    for pin in (ROOT / "test/native/public_funds_profile.sha256").read_text().splitlines():
+        relative = pin.split(maxsplit=1)[1]
+        destination = profile / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / relative, destination)
     if case == "profile-mismatch":
         (profile / "data/ministries.edn").write_text("wrong\n")
+    if case == "profile-extra":
+        (profile / "data/unapproved.edn").write_text("wrong\n")
     (profile / ".env").symlink_to(root / "never-read")
     job = f"fixture-{case}"
     job_arg = "bad/job" if case == "job-invalid" else job
     env = {"PATH": "/usr/bin:/bin", "ITONAMI_DIR": str(store),
            "ITONAMI_PUBLIC_FUNDS_FIXTURE": "1", "ITONAMI_ON_DEMAND_JOB_ID": job_arg}
-    early = case in {"profile-mismatch", "bad-input", "wrong-profile", "production", "job-invalid"}
+    early = case in {"profile-mismatch", "profile-extra", "bad-input", "wrong-profile", "production", "job-invalid"}
     denied = early or case.startswith("approval-")
     allowed = case in {"json", "sse"}
 
@@ -256,7 +263,8 @@ def main():
     out.mkdir(mode=0o700)
     cases = ["json", "sse", "json-missing-node", "sse-missing-model", "sse-timings", "sse-conflict",
              "sse-truncated", "redirect", "disconnect", "wrong-response-model", "receipt-wrong-run",
-             "receipt-wrong-digest", "receipt-output-budget", "profile-mismatch", "bad-input", "wrong-profile", "production",
+             "receipt-wrong-digest", "receipt-output-budget", "profile-mismatch", "profile-extra",
+             "bad-input", "wrong-profile", "production",
              "job-invalid", "approval-model", "approval-endpoint", "approval-run", "approval-expired",
              "approval-budget", "approval-denied", "approval-bundle"]
     results = [check(package, out, case) for case in cases]

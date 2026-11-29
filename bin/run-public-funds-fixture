@@ -45,6 +45,11 @@ while read -r expected relative; do
     refuse 2 'profile bundle refused'
 done < "$pkg/profile.sha256"
 
+# Check bundle directory membership without opening any extra files.
+expected_members=$(awk '$2 ~ /^(data|fixtures|scripts)\// {print $2}' "$pkg/profile.sha256" | sort)
+actual_members=$(cd "$profile" && find data fixtures scripts ! -type d -print | sort)
+[ "$actual_members" = "$expected_members" ] || refuse 2 'profile bundle membership refused'
+
 guest="$pkg/guest.macho"
 [ -f "$guest" ] && [ ! -L "$guest" ] && [ "$(hash "$guest")" = "$(cat "$pkg/guest.sha256")" ] &&
   /usr/bin/codesign --verify --strict "$guest" 2>/dev/null ||
