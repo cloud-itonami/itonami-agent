@@ -13,6 +13,11 @@ first live turns are tracked in [AWAI-131](https://linear.app/kotobalabs/issue/A
 The compatibility descriptions below document the legacy surface and do not
 establish selfhost qualification.
 
+The macOS arm64 [headless fixture](docs/macos-headless-fixture.md) exercises a
+shared Kotoba/Amu resident and durable sessions with a local synthetic provider.
+It runs under the diagnostic Darwin runtime profile while the supported headless
+provider and 20 MB gate remain open.
+
 ## Otehon (.cljc)
 
 `otehon/` holds the Otehon version of the core in `.cljc` (Basilisp,

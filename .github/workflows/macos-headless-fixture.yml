@@ -1,0 +1,59 @@
+name: itonami headless fixture macOS native
+
+on:
+  pull_request:
+    paths:
+      - "bin/itonami-agent"
+      - "bin/build-macos-headless-fixture"
+      - "kotoba/agent_cli/headless_fixture.kotoba"
+      - "test/native/check_macos_headless_fixture.py"
+      - ".github/workflows/macos-headless-fixture.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64-headless-fixture:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact Itonami head and pinned Amu images
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          git init "$GITHUB_WORKSPACE"
+          git fetch --depth=1 "https://github.com/$REPOSITORY.git" "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          amu=.agent-output/amu
+          mkdir -p "$amu"
+          git init "$amu"
+          git -C "$amu" remote add origin https://github.com/kotoba-lang/amu.git
+          git -C "$amu" sparse-checkout set --no-cone \
+            '/seed/bootstrap/aarch64-macos/amu-full-root.macho' \
+            '/seed/bootstrap/aarch64-macos/kotoba-packager-root.macho'
+          git -C "$amu" fetch --depth=1 --filter=blob:none origin 87ec570aff47a0a21b4876fcda4fa9d4e3b934fb
+          git -C "$amu" checkout --detach FETCH_HEAD
+      - name: Rebuild and exercise the native diagnostic resident
+        run: |
+          set -eu
+          bin/build-macos-headless-fixture .agent-output/amu "$PWD/.agent-output/ci-build"
+          bin/build-macos-headless-fixture .agent-output/amu "$PWD/.agent-output/ci-rebuild"
+          cmp .agent-output/ci-build/bin/itonami-headless-fixture .agent-output/ci-rebuild/bin/itonami-headless-fixture
+          python3 test/native/check_macos_headless_fixture.py .agent-output/ci-build .agent-output/ci-evidence
+      - name: Retain diagnostics, raw measurement samples and protocol traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-arm64-headless-fixture-evidence
+          include-hidden-files: true
+          path: |
+            .agent-output/ci-build/build-receipt.txt
+            .agent-output/ci-build/build/*.log
+            .agent-output/ci-evidence/summary.json
+            .agent-output/ci-evidence/run-*/*.json*
+            .agent-output/ci-evidence/controls/protocol.json
+          if-no-files-found: warn

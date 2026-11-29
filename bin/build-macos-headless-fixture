@@ -1,0 +1,78 @@
+#!/bin/sh
+# Build in the worktree using the signed native root and packager. The public
+# Amu CLI stages under /private/tmp and does not expose the diagnostic mode.
+set -eu
+export LC_ALL=C
+umask 077
+
+if [ "$#" -ne 2 ] || [ "$(uname -sm)" != 'Darwin arm64' ]; then
+  printf '%s\n' 'usage on Darwin arm64: build-macos-headless-fixture AMU_CHECKOUT FRESH_ABSOLUTE_AGENT_OUTPUT_DIR' >&2
+  exit 2
+fi
+
+repo=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
+amu=$(CDPATH= cd -- "$1" && pwd -P)
+amu_revision=87ec570aff47a0a21b4876fcda4fa9d4e3b934fb
+compiler_sha=2cf49c2346437a9c3bd85f29cd72b7947d3280c98bed091ef99a552707d22370
+packager_sha=7bf2c0c078550ff7d0e58474022d11b427eac0a9dafe6bdb15b3ea9947e281df
+runtime_profile=fs2-cli-stdio-read
+bootstrap="$amu/seed/bootstrap/aarch64-macos"
+compiler="$bootstrap/amu-full-root.macho"
+packager="$bootstrap/kotoba-packager-root.macho"
+
+sha256() {
+  digest=$(/usr/bin/shasum -a 256 < "$1")
+  printf '%s\n' "${digest%% *}"
+}
+
+if [ "$(git -C "$amu" rev-parse HEAD)" != "$amu_revision" ] ||
+   [ "$(sha256 "$compiler")" != "$compiler_sha" ] ||
+   [ "$(sha256 "$packager")" != "$packager_sha" ]; then
+  printf '%s\n' 'headless fixture build requires the pinned Amu root and packager' >&2
+  exit 2
+fi
+/usr/bin/codesign --verify --strict "$compiler"
+/usr/bin/codesign --verify --strict "$packager"
+
+case "$2" in /*) ;; *) exit 2 ;; esac
+parent=$(CDPATH= cd -- "$(dirname "$2")" && pwd -P)
+case "$parent" in
+  "$repo/.agent-output"|"$repo/.agent-output/"*) ;;
+  *) printf '%s\n' 'build output must be inside the current worktree .agent-output directory' >&2; exit 2 ;;
+esac
+out="$parent/$(basename "$2")"
+mkdir "$out"
+cd "$out"
+mkdir bin build
+cp "$repo/bin/itonami-agent" bin/itonami-agent
+cp "$repo/kotoba/agent_cli/headless_fixture.kotoba" build/entry.kotoba
+
+(
+  cd build
+  "$compiler" compile entry.kotoba --target aarch64-macos --output entry.kseed 3<. > compile.log
+  "$compiler" extract-native entry.kseed --symbol main --output entry.raw 3<. > extract.log
+  offset=$(sed -n 's/^.*:offset \([0-9][0-9]*\), :length [0-9][0-9]*, :arity 0}$/\1/p' extract.log)
+  [ -n "$offset" ]
+  "$packager" guest.macho entry.raw "$runtime_profile" "$offset" 3<. > package.log
+)
+guest=bin/itonami-headless-fixture
+cp build/guest.macho "$guest"
+chmod 700 "$guest"
+/usr/bin/codesign --force --sign - "$guest"
+/usr/bin/codesign --verify --strict "$guest"
+[ "$(/usr/bin/otool -L "$guest")" = "$guest:" ]
+
+{
+  printf '%s\n' 'format=itonami.headless-fixture-build.v1'
+  printf 'agent_revision=%s\n' "$(git -C "$repo" rev-parse HEAD)"
+  printf 'amu_revision=%s\n' "$amu_revision"
+  printf 'compiler_sha256=%s\n' "$compiler_sha"
+  printf 'packager_sha256=%s\n' "$packager_sha"
+  printf 'runtime_profile=%s\n' "$runtime_profile"
+  printf 'source_sha256=%s\n' "$(sha256 build/entry.kotoba)"
+  printf 'container_sha256=%s\n' "$(sha256 build/entry.kseed)"
+  printf 'payload_sha256=%s\n' "$(sha256 build/entry.raw)"
+  printf 'guest_sha256=%s\n' "$(sha256 "$guest")"
+  printf 'launcher_sha256=%s\n' "$(sha256 bin/itonami-agent)"
+} > build-receipt.txt
+cat build-receipt.txt
