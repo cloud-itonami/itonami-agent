@@ -262,7 +262,7 @@ case "$1" in
     product_host="$HERE/../headless-product/itonami-profile-host"
     product_pin="$HERE/macos-headless-product-host.sha256"
     [ -r "$HERE/macos-headless-resident-pins" ] &&
-      [ -f "$product_pin" ] && [ ! -L "$product_pin" ] && [ -r "$product_pin" ] || blocked 'profile on-demand (product host not registered)'
+      [ -f "$product_pin" ] && [ ! -L "$product_pin" ] && [ -r "$product_pin" ] || blocked 'profile on-demand'
     IFS= read -r expected_host_sha < "$product_pin" ||
       blocked 'profile on-demand (invalid product host pin)'
     case "$expected_host_sha" in
