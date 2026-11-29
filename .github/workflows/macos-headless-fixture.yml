@@ -5,8 +5,13 @@ on:
     paths:
       - "bin/itonami-agent"
       - "bin/build-macos-headless-fixture"
+      - "bin/build-macos-headless-resident"
+      - "bin/macos-headless-resident-pins"
       - "kotoba/agent_cli/headless_fixture.kotoba"
+      - "kotoba/agent_cli/headless_resident.kotoba"
       - "test/native/check_macos_headless_fixture.py"
+      - "test/native/check_macos_headless_resident_candidate.py"
+      - "test/native/check_macos_headless_resident_store.py"
       - "test/native/macos_headless_measurement.py"
       - "test/native/measure_macos_headless_product.py"
       - ".github/workflows/macos-headless-fixture.yml"
@@ -48,6 +53,21 @@ jobs:
           cmp .agent-output/ci-build/bin/itonami-headless-fixture .agent-output/ci-rebuild/bin/itonami-headless-fixture
           python3 test/native/measure_macos_headless_product.py self-test .agent-output/ci-accounting
           python3 test/native/check_macos_headless_fixture.py .agent-output/ci-build .agent-output/ci-evidence
+      - name: Build resident candidate and verify scoped app data
+        run: |
+          set -eu
+          export PYTHONDONTWRITEBYTECODE=1
+          . bin/macos-headless-resident-pins
+          amu=.agent-output/amu-resident
+          git init "$amu"
+          git -C "$amu" remote add origin https://github.com/kotoba-lang/amu.git
+          git -C "$amu" sparse-checkout set --no-cone '/seed/bootstrap/aarch64-macos/*.macho' \
+            '/scripts/seed/check-macos-resident.py'
+          git -C "$amu" fetch --depth=1 --filter=blob:none origin "$resident_amu_revision"
+          git -C "$amu" checkout --detach FETCH_HEAD
+          bin/build-macos-headless-resident "$amu" "$PWD/.agent-output/ci-resident"
+          python3 test/native/check_macos_headless_resident_store.py .agent-output/ci-resident .agent-output/ci-resident-store
+          python3 test/native/check_macos_headless_resident_candidate.py --help
       - name: Retain diagnostics, raw measurement samples and protocol traces
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -62,4 +82,6 @@ jobs:
             .agent-output/ci-evidence/controls/protocol.json
             .agent-output/ci-accounting/*/*.json*
             .agent-output/ci-accounting/refusals.json
+            .agent-output/ci-resident/build-receipt.txt
+            .agent-output/ci-resident-store/receipt.json
           if-no-files-found: warn

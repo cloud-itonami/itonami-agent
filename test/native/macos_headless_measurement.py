@@ -32,6 +32,17 @@ class DarwinProcesses:
         self.children.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
         self.pidpath = library.proc_pidpath
         self.pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        system = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        self.csops = system.csops
+        self.csops.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_void_p, ctypes.c_size_t]
+
+    def code_directory_hash(self, pid):
+        # Darwin CS_OPS_CDHASH returns the executing CodeDirectory identity.
+        value = ctypes.create_string_buffer(20)
+        if self.csops(pid, 5, value, len(value)) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, f"cannot read CodeDirectory for PID {pid}: {os.strerror(error)}")
+        return value.raw.hex()
 
     def executable(self, pid):
         # PROC_PIDPATHINFO_MAXSIZE in sys/proc_info.h.

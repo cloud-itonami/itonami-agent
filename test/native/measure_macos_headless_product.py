@@ -32,8 +32,10 @@ def file_identity(path):
 class ProductCensus:
     """Identify every sampled product descendant or explicitly registered helper."""
 
-    def __init__(self, pins):
+    def __init__(self, pins, *, rebuilt_resident=False):
         self.pins = {}
+        self.rebuilt_resident = rebuilt_resident
+        self.resident_pin = None
         for role, spelling, digest in pins:
             path = Path(spelling)
             if role not in ROLES or not path.is_absolute() or not re.fullmatch(r"[a-f0-9]{64}", digest):
@@ -46,6 +48,13 @@ class ProductCensus:
                 raise ValueError(f"image digest mismatch: {path}")
             subprocess.run(["/usr/bin/codesign", "--verify", "--strict", path], check=True, timeout=10)
             self.pins[path] = (role, digest, identity)
+            if role == "resident" and rebuilt_resident:
+                signature = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", "--arch", "arm64", path],
+                                           capture_output=True, text=True, check=True, timeout=10).stderr
+                match = re.search(r"^CDHash=([a-f0-9]{40})$", signature, re.MULTILINE)
+                if match is None:
+                    raise ValueError(f"missing arm64 CodeDirectory hash: {path}")
+                self.resident_pin = (path, match[1])
         roles = [role for role, _, _ in self.pins.values()]
         if roles.count("resident") != 1:
             raise ValueError("pin exactly one resident image")
@@ -61,13 +70,21 @@ class ProductCensus:
         pids = sorted({pid for root in roots for pid in processes.subtree(root)})
         measured = []
         for pid in pids:
-            path = Path(processes.executable(pid)).resolve(strict=True)
+            cdhash = None
+            if pid == resident_pid and self.resident_pin is not None:
+                path, expected = self.resident_pin
+                cdhash = processes.code_directory_hash(pid)
+                if cdhash != expected:
+                    raise ValueError(f"PID {pid} CodeDirectory differs from the pinned resident")
+            else:
+                path = Path(processes.executable(pid)).resolve(strict=True)
             if path not in self.pins:
                 raise ValueError(f"unregistered product PID {pid} image: {path}")
             role, digest, _ = self.pins[path]
             if (pid == resident_pid) != (role == "resident"):
                 raise ValueError(f"wrong resident PID or image assignment for PID {pid}: {path}")
-            measured.append({**processes.measure(pid), "role": role, "image": str(path), "sha256": digest})
+            identity = {"code_directory_hash": cdhash, "image_identity": "kernel-code-directory"} if cdhash else {}
+            measured.append({**processes.measure(pid), "role": role, "image": str(path), "sha256": digest, **identity})
         missing = set(required_roles) - {process["role"] for process in measured}
         if missing:
             raise ValueError(f"required product roles absent: {', '.join(sorted(missing))}")
@@ -134,12 +151,17 @@ def self_test(output):
         cleanup.callback(stop, resident)
         before = sample_phase(output / "idle-zero", "idle-zero", 3, census, resident.pid)
         assert all([p["role"] for p in row["product"]] == ["resident"] for row in before)
+        rebuilt = ProductCensus(pins, rebuilt_resident=True)
+        code_identity = sample_phase(output / "kernel-code-identity", "idle-zero", 2, rebuilt, resident.pid)
+        assert all(row["product"][0]["image_identity"] == "kernel-code-directory" for row in code_identity)
 
         # The resident stays up while the sampler includes one required helper
         # outside its subtree. A separate stub tests discovery of a child broker.
         bridge = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE)
         cleanup.callback(bridge.stdin.close)
         cleanup.callback(stop, bridge)
+        expect_refusal("wrong-resident-cdhash", "CodeDirectory differs", lambda: sample_phase(
+            output / "wrong-cdhash", "idle-zero", 2, rebuilt, bridge.pid))
         rows = sample_phase(output / "external-helper", "turn-two", 3, census, resident.pid, (bridge.pid,), ("bridge",))
         assert all({p["pid"] for p in row["product"]} == {resident.pid, bridge.pid} for row in rows)
         assert all(row["product_rss_bytes"] == sum(p["rss_bytes"] for p in row["product"]) for row in rows)
@@ -183,6 +205,7 @@ def main():
     sample.add_argument("--resident-pid", type=int, required=True)
     sample.add_argument("--helper-pid", type=int, action="append", default=[])
     sample.add_argument("--require-role", choices=ROLES, action="append", default=[])
+    sample.add_argument("--rebuilt-resident", action="store_true", help="identify an Amu rebuilt resident by kernel CDHash")
     sample.add_argument("--phase", required=True)
     sample.add_argument("--count", type=int, default=5)
     sample.add_argument("output", type=Path)
@@ -198,7 +221,7 @@ def main():
     else:
         if args.count < 2 or any(pid < 1 for pid in (args.resident_pid, *args.helper_pid)):
             parser.error("sample requires at least two observations and positive process IDs")
-        sample_phase(output, args.phase, args.count, ProductCensus(args.image), args.resident_pid,
+        sample_phase(output, args.phase, args.count, ProductCensus(args.image, rebuilt_resident=args.rebuilt_resident), args.resident_pid,
                      args.helper_pid, args.require_role)
 
 
