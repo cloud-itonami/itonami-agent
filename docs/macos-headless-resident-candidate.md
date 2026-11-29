@@ -86,9 +86,12 @@ collector uses the executing child's kernel CodeDirectory hash against the
 verified resident pin. It counts every required process once.
 
 The candidate launcher at this pin internally stages under `/private/tmp`
-without a worktree override. A launch under a worktree-only staging requirement
-needs the upstream scoped-staging build or explicit approval for that internal
-staging. The application build and controls above run independently.
+without a worktree override. The Itonami entry verifies the package and then
+refuses before launch at this pin. The application build and controls above
+run independently. `init-resident-state` can initialize a worktree directory,
+while only `run-resident` performs the signed rebuild, live identity check,
+state lease and private broker descriptor setup. It requires the upstream
+signed worktree-staging candidate and its contract.
 
 Once the matched artifact and staging are accepted, exercise the packaged
 product route with the pinned first-party controller and collect the evidence

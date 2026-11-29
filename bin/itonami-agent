@@ -272,6 +272,8 @@ case "$1" in
         [ "$(resident_sha256 "$package/amu-receipt.json")" = "$amu_receipt_sha" ] &&
         resident_toolchain_pins "$package" && resident_image_pin "$package/resident.macho" "$guest_sha" ||
         blocked "headless resident (candidate package pin mismatch)"
+      [ "$resident_amu_worktree_staging" = 1 ] ||
+        blocked "headless resident (pinned Amu launcher requires worktree staging support)"
       exec "$package/amu-cli.macho" run-resident "$package/resident.macho" --state "$3" --state-id "$4"
     fi
     if [ "$#" -ne 2 ] || [ "$2" != fixture-stdio ]; then

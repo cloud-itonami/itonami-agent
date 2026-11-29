@@ -3,6 +3,9 @@ resident_amu_revision=52794e0964e97d77792a828598979f0ae982816d
 resident_amu_cli_sha=db281962428f2fb4f44272fa2d432f2359df573f1ea7ede87bc86890714bdb4d
 resident_amu_compiler_sha=c42113d89673128f99663f737361795c2112763fc9b8713862adab1bd35f3625
 resident_amu_packager_sha=b2214b5a6b8e992927f87ebadad6b98fd689c78a7fb6d991bfeba447a0c77a1d
+# This signed launcher rebuilds under /private/tmp. Keep the candidate entry
+# closed until a signed worktree-staging launcher is pinned with its contract.
+resident_amu_worktree_staging=0
 
 resident_sha256() {
   digest=$(/usr/bin/shasum -a 256 < "$1") || return 1
