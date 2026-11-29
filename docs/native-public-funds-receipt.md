@@ -68,3 +68,39 @@ guest, and the isolated HTTP stub. Its JSON artifact reports case results,
 actual POST counts and redacted synthetic receipts. The previous SCI oracle
 at `02b6b9ef49b33068ae85396bdb770b4a386241c9` informed the response fields and
 negative controls. It is outside the build and execution path.
+
+## Local integration with the fixed Dev #373 fixtures
+
+The optional `--dev373` control drives the same native entry. Stage the
+`authn/` tree at `a7f46ec5cd046d1be6d67415c6b8d0e4491e5eef` and
+`packages/api/test-support/delegated_inference.mjs` at
+`45a35035ef6228ac14524a2ce9b7ca47d1ac7ca1` with `git archive` under
+`.agent-output`. Authn creates an SCI scratch overlay beside its staged
+fixture.
+
+Set `DEV373_AUTHN_FIXTURE` and `DEV373_VERIFIER_FIXTURE` to those staged
+modules. Set `DEV373_CANONICAL_FLEET` to Dev's fixed routing overlay
+(SHA-256 `ece35e0ce44aa39454a6c42ee3ddc554b9a743919d4e254665c2fc59a681a0a8`),
+`DEV373_KOTOBA_SRC` to Dev's pinned Kotoba extraction,
+`DEV373_NBB_INDEX` to the SCI fork at
+`1675e6aab65d5a99e37840cc5012bc2eca6f4a07` and `NODE_PATH` to the Dev
+Authn fixture dependencies. Node 26 runs the local test controller.
+
+```sh
+python3 -B test/native/check_macos_public_funds_receipt.py \
+  .agent-output/fixture .agent-output/dev373-evidence --dev373
+```
+
+The resolver requests one synthetic grant per fresh DID session. Its opaque
+Bearer stays inside the controller. The fixed verifier receives an in-process
+request for the logical public URL with one model, 32 output tokens and
+`stream: false`. Only the synthetic origin sees a literal loopback POST.
+Exchange refusal, revocation and expiry result in zero origin traffic. A
+dropped response yields an unknown outcome with one origin attempt.
+
+The fixed fleet overlay writes the requested model into the public response.
+The test controller reads the original model at the synthetic origin boundary
+on the same attempt and requires agreement before passing the receipt to the
+native guest. Production acceptance requires authoritative actual-model
+evidence on the approved broker's response boundary. AWAI-131 and #26/#344
+still own the upstream host and broker registration.

@@ -3,6 +3,7 @@
 import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import select
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,7 +136,7 @@ def send_frame(proc, fields):
     proc.stdin.write(("|".join(map(str, fields)) + "\n").encode())
 
 
-def check(package, root, case):
+def check(package, root, case, bridge=None):
     requests = []
     stream = case.startswith("sse")
 
@@ -145,7 +147,7 @@ def check(package, root, case):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, request, self.headers.get("Authorization")))
-            if case == "disconnect":
+            if case in {"disconnect", "dev-disconnect"}:
                 self.close_connection = True
                 return
             if case == "redirect":
@@ -163,9 +165,12 @@ def check(package, root, case):
                 body = stream_rows(case)
             else:
                 usage = None if case == "json-null-usage" else dict(USAGE, ignored="usage-canary")
-                body = json.dumps({"id": f"reply-{case}", "usage": usage,
-                                   "model": "wrong-model" if case == "wrong-response-model" else MODEL,
-                                   "choices": [{"index": 0, "message": {"content": ANSWER}, "finish_reason": "stop"}]}).encode()
+                reply = {"id": f"reply-{case}", "usage": usage,
+                         "model": "wrong-model" if case in {"wrong-response-model", "dev-model-mismatch"} else MODEL,
+                         "choices": [{"index": 0, "message": {"content": ANSWER}, "finish_reason": "stop"}]}
+                if case == "dev-model-missing":
+                    del reply["model"]
+                body = json.dumps(reply).encode()
             self.wfile.write(body)
 
     store = root / case
@@ -187,8 +192,10 @@ def check(package, root, case):
     env = {"PATH": "/usr/bin:/bin", "ITONAMI_DIR": str(store),
            "ITONAMI_PUBLIC_FUNDS_FIXTURE": "1", "ITONAMI_ON_DEMAND_JOB_ID": job_arg}
     early = case in {"profile-mismatch", "profile-extra", "bad-input", "wrong-profile", "production", "job-invalid"}
-    denied = early or case.startswith("approval-")
-    allowed = case in {"json", "sse"}
+    denied = early or case.startswith("approval-") or case == "dev-exchange-denied"
+    no_origin = denied or case in {"dev-revoked", "dev-expired"}
+    allowed = case in {"json", "sse", "dev-json"}
+    upstream = {}
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Stub) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -217,6 +224,13 @@ def check(package, root, case):
                         if case in changes:
                             index, value = changes[case]
                             approval[index] = value
+                        if bridge:
+                            resolved = bridge(op="resolve", run=run, job=job, scenario=case)
+                            assert resolved["approved"] is (not denied), case
+                            if denied:
+                                approval[0] = "deny"
+                            else:
+                                approval[10] = int(now) + resolved["ttlSeconds"]
                         send_frame(proc, approval)
                         if not denied:
                             kind, run_seen, job_seen, model_seen, endpoint, seconds, tokens, prompt = read_frame(proc)
@@ -224,7 +238,21 @@ def check(package, root, case):
                             assert endpoint == f"http://127.0.0.1:{port}/v1/chat/completions"
                             assert (seconds, tokens) == ("3", "32")
                             assert prompt == "Summarize this synthetic fixture: budget 12; outturn 9. Draft only. No tools."
-                            result = dispatch(port, int(seconds), int(tokens), prompt, stream)
+                            if bridge:
+                                remote = bridge(op="dispatch", run=run, job=job, port=port, prompt=prompt,
+                                                seconds=int(seconds), tokens=int(tokens))
+                                upstream = {k: remote[k] for k in ("status", "executionPosts", "otherCalls", "healthCalls")}
+                                assert upstream == {"status": 401 if no_origin else 502 if case == "dev-disconnect" else 201,
+                                                    "executionPosts": 0 if no_origin else 1, "otherCalls": 0,
+                                                    "healthCalls": 0 if no_origin else 2}
+                                result = None
+                                if remote["body"] is not None:
+                                    assert allowed
+                                    response_view = SimpleNamespace(status=remote["status"], getheader=lambda name, default=None:
+                                                                    remote["node"] if name == "x-murakumo-node" else default)
+                                    result = completion(response_view, json.dumps(remote["body"]).encode())
+                            else:
+                                result = dispatch(port, int(seconds), int(tokens), prompt, stream)
                             response = ["unavailable"] if result is None else ["response", run, job, 1, *result]
                             if case == "receipt-wrong-run":
                                 response[1] = "not-the-run"
@@ -242,16 +270,18 @@ def check(package, root, case):
             server.shutdown()
             thread.join()
 
-    assert len(requests) == (0 if denied else 1), case
+    assert len(requests) == (0 if no_origin else 1), case
     assert all(canary not in stderr.decode() for canary in
                [ANSWER, "12; outturn", "canary secret input", "header-canary", "usage-canary"])
     if denied:
         assert proc.returncode == (78 if case in {"production", "wrong-profile"} else 2), (case, proc.returncode, stderr)
         assert not stdout and not stderr.startswith(b"{"), case
         return {"case": case, "post_count": 0, "exit": proc.returncode}
-    path, payload, auth = requests[0]
-    assert path == "/v1/chat/completions" and auth is None and set(payload) == {"messages", "model", "max_tokens", "stream"}
-    assert payload["stream"] is stream and payload["model"] == MODEL and payload["max_tokens"] == 32
+    if requests:
+        path, payload, auth = requests[0]
+        assert path == "/v1/chat/completions" and auth == ("Bearer " + "f" * 32 if bridge else None)
+        assert set(payload) == {"messages", "model", "max_tokens", "stream"}
+        assert payload["stream"] is stream and payload["model"] == MODEL and payload["max_tokens"] == 32
     row = json.loads(stderr)
     assert row["job-id"] == job and row["run-id"] == run and row["attempt"] == 1 and row["synthetic"] is True
     assert row["eligible"] is allowed and proc.returncode == (0 if allowed else 1)
@@ -262,11 +292,37 @@ def check(package, root, case):
                                    "node": "loopback-node", "finish": "stop", "usage": USAGE}
     else:
         assert not stdout and row["response"] is None and row["stdout-sha256"] is None
-    return {"case": case, "post_count": 1, "exit": proc.returncode, "receipt": row}
+    return {"case": case, "post_count": len(requests), "exit": proc.returncode, "receipt": row, **upstream}
+
+
+def delegated_cases(package, out):
+    cases = ["dev-json", "dev-exchange-denied", "dev-revoked", "dev-expired",
+             "dev-disconnect", "dev-model-mismatch", "dev-model-missing"]
+    command = ["node", str(ROOT / "test/native/dev373_public_funds_bridge.mjs")]
+    names = ("PATH", "NODE_PATH", "DEV373_AUTHN_FIXTURE", "DEV373_VERIFIER_FIXTURE",
+             "DEV373_CANONICAL_FLEET", "DEV373_KOTOBA_SRC", "DEV373_NBB_INDEX")
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                          env={key: os.environ[key] for key in names}) as proc:
+        def bridge(**payload):
+            proc.stdin.write(json.dumps(payload) + "\n")
+            proc.stdin.flush()
+            if not select.select([proc.stdout], [], [], 15)[0]:
+                raise TimeoutError("fixed synthetic bridge unavailable")
+            row = json.loads(proc.stdout.readline())
+            if "error" in row:
+                raise RuntimeError(row["error"])
+            return row
+
+        try:
+            return [check(package, out, case, bridge) for case in cases]
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
 
 
 def main():
-    package, out = map(lambda name: Path(name).resolve(), sys.argv[1:])
+    package, out = map(lambda name: Path(name).resolve(), sys.argv[1:3])
     out.relative_to(ROOT / ".agent-output")
     out.mkdir(mode=0o700)
     cases = ["json", "sse", "json-missing-node", "json-null-usage", "sse-missing-model", "sse-timings", "sse-conflict",
@@ -275,7 +331,8 @@ def main():
              "bad-input", "wrong-profile", "production",
              "job-invalid", "approval-model", "approval-endpoint", "approval-run", "approval-expired",
              "approval-budget", "approval-denied", "approval-bundle"]
-    results = [check(package, out, case) for case in cases]
+    results = (delegated_cases(package, out) if sys.argv[3:] == ["--dev373"]
+               else [check(package, out, case) for case in cases])
     run_ids = [row["receipt"]["run-id"] for row in results if "receipt" in row]
     assert len(set(run_ids)) == len(run_ids)
     (out / "receipt.json").write_text(json.dumps(results, indent=2) + "\n")
