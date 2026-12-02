@@ -98,6 +98,8 @@ Selfhost routes:
   session-search <base> <query> [limit] [after] [before] [detail] [sort] [sid] [pbase]
   turn <base> <job-id> <task>
   turn-loop <base> <job-id> <task>
+  headless fixture-stdio  (macOS arm64 diagnostic package, synthetic profiles only)
+  headless resident <absolute-state-dir> <state-id> --staging-root <absolute-stage-dir>  (macOS arm64 fixed-response candidate)
   stt <file.wav>  (16 kHz mono 16-bit PCM WAV, 0.25 to 8 s; native Qwen3-ASR, minutes per file;
                    needs ITONAMI_STT_GUESTS and ITONAMI_STT_MODEL, see bin/itonami-transcribe)
 
@@ -253,6 +255,50 @@ case "$1" in
 esac
 
 case "$1" in
+  -p|--profile)
+    # A registered native authority and receipt port are required. Keep
+    # profile invocation text out of diagnostics on this closed route.
+    blocked 'profile on-demand'
+    ;;
+  headless)
+    if [ "${2:-}" = resident ]; then
+      [ "$#" -eq 6 ] && [ "$5" = --staging-root ] && [ "$(/usr/bin/uname -sm)" = 'Darwin arm64' ] ||
+        blocked "headless resident (requires macOS arm64, state path, state ID and explicit --staging-root)"
+      case "$3" in /*) ;; *) blocked "headless resident (state path must be absolute)" ;; esac
+      case "$4" in *[!0123456789abcdef]*) blocked "headless resident (invalid state ID)" ;; esac
+      [ "${#4}" -eq 32 ] || blocked "headless resident (invalid state ID)"
+      case "$6" in /*) ;; *) blocked "headless resident (staging path must be absolute)" ;; esac
+      package="$HERE/../headless-resident"
+      [ -r "$HERE/macos-headless-resident-pins" ] && [ -r "$package/build-receipt.txt" ] &&
+        [ -f "$package/amu-receipt.json" ] || blocked "headless resident (candidate package missing)"
+      . "$HERE/macos-headless-resident-pins"
+      guest_sha=$(sed -n 's/^resident_sha256=\([a-f0-9]*\)$/\1/p' "$package/build-receipt.txt")
+      amu_receipt_sha=$(sed -n 's/^amu_receipt_sha256=\([a-f0-9]*\)$/\1/p' "$package/build-receipt.txt")
+      [ "${#guest_sha}" -eq 64 ] && [ "$amu_receipt_sha" = "$resident_amu_receipt_sha" ] &&
+        [ "$(resident_sha256 "$package/amu-receipt.json")" = "$amu_receipt_sha" ] &&
+        resident_toolchain_pins "$package" && resident_image_pin "$package/resident.macho" "$guest_sha" ||
+        blocked "headless resident (candidate package pin mismatch)"
+      exec "$package/amu-cli.macho" run-resident "$package/resident.macho" --state "$3" --state-id "$4" --staging-root "$6"
+    fi
+    if [ "$#" -ne 2 ] || [ "$2" != fixture-stdio ]; then
+      blocked "headless (select resident or diagnostic fixture-stdio)"
+    fi
+    headless="$HERE/itonami-headless-fixture"
+    [ "$(/usr/bin/uname -sm)" = 'Darwin arm64' ] && [ -x "$headless" ] ||
+      blocked "headless (macOS arm64 diagnostic package missing)"
+    case "${ITONAMI_DIR:-}" in
+      /*) ;;
+      *) blocked "headless (an absolute synthetic ITONAMI_DIR is required)" ;;
+    esac
+    state="$ITONAMI_DIR/headless-fixture-v1"
+    owner_mode="$(/usr/bin/id -u):700"
+    [ -d "$ITONAMI_DIR" ] && [ ! -L "$ITONAMI_DIR" ] &&
+      [ "$(/usr/bin/stat -f '%u:%Lp' "$ITONAMI_DIR")" = "$owner_mode" ] &&
+      [ -d "$state" ] && [ ! -L "$state" ] && [ "$(/usr/bin/stat -f '%u:%Lp' "$state")" = "$owner_mode" ] ||
+      blocked "headless (fixture store and state directory must be private)"
+    umask 077
+    exec "$headless" 3<"$ITONAMI_DIR"
+    ;;
   cron)
     case "$2" in
       schedule)

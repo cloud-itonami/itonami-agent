@@ -1,0 +1,238 @@
+(ns agent-cli.headless-fixture
+  (:export [main])
+  (:capabilities [:io/read :io/write :fs/app-data]))
+
+;; The diagnostic Darwin packager admits both stdin and scoped FS35. The
+;; fixture owns the private stdio stream and cannot select any other provider.
+(def state-dir "/headless-fixture-v1")
+(def pending-file "/headless-fixture-v1/.pending")
+(def writer-lock "/headless-fixture-v1/.writer")
+(def session-limit 32)
+(def slot-width 43) ; key length, committed count, up to 41 key bytes
+(def max-turn 2147483647)
+(def recent-turns 4)
+(def text-limit 2048) ; hex characters, 1 KiB decoded
+(def line-limit 2200)
+
+(defn- say [line :string] :i64
+  (let [_ (typed-cap-call :io/write :string :string (str line "\n"))] 0))
+
+(defn- refuse [reason :string] :i64 (say (str "error\t" reason)))
+
+(defn- stdin-line [] :string
+  (loop [chars (vector-alloc 0) i 0]
+    (let [part (typed-cap-call :io/read :string :string "1")]
+      (cond (= part "") (if (= i 0) "" "\u0000")
+            (= part "\n") (if (= i 0) "\u0000" (string-from-utf8 (bytes-from-vector-i64 chars)))
+            (= i line-limit) "\u0000"
+            :else (let [c (string-code-point-at part 0)]
+                    (if (or (= c 9) (and (>= c 32) (<= c 126)))
+                      (recur (vector-conj chars c) (+ i 1))
+                      "\u0000"))))))
+
+(defn- digit? [c :i64] :bool (and (>= c 48) (<= c 57)))
+(defn- lower? [c :i64] :bool (and (>= c 97) (<= c 122)))
+
+(defn- session-id? [s :string] :bool
+  (let [n (string-length s)]
+    (and (> n 0) (<= n 31)
+         (loop [i 0]
+           (if (= i n) true
+             (let [c (string-code-point-at s i)]
+               (and (or (digit? c) (lower? c) (= c 45)) (recur (+ i 1)))))))))
+
+(defn- text? [s :string] :bool
+  (let [n (string-length s)]
+    (and (> n 0) (<= n text-limit) (= (mod n 2) 0)
+         (loop [i 0]
+           (if (= i n) true
+             (let [c (string-code-point-at s i)]
+               (and (or (digit? c) (and (>= c 97) (<= c 102))) (recur (+ i 1)))))))))
+
+(defn- turn-count [s :string] :i64
+  (let [n (string-length s)]
+    (if (or (= n 0) (> n 10) (and (> n 1) (= (string-code-point-at s 0) 48))) -1
+      (loop [i 0 value 0]
+        (if (= i n) (if (<= value max-turn) value -1)
+          (let [c (string-code-point-at s i)]
+            (if (digit? c) (recur (+ i 1) (+ (* value 10) (- c 48))) -1)))))))
+
+(defn- head [s :string] :string
+  (let [sep (string-index-of s "\t")]
+    (if (< sep 0) s (string-substring s 0 sep))))
+
+(defn- tail [s :string] :string
+  (let [sep (string-index-of s "\t")]
+    (if (< sep 0) "" (string-substring s (+ sep 1) (string-length s)))))
+
+(defn- scope-read [path :string] :bytes
+  (typed-cap-call :fs/app-data :bytes :bytes (string-to-utf8 (str "\u0000KFR1\u0000" path))))
+
+(defn- fs [request :string] :string
+  (typed-cap-call :fs/app-data :string :string request))
+
+(defn- exists? [path :string] :bool (= (fs (str path "EXISTS_SEP")) "1"))
+(defn- sync? [path :string] :bool (= (fs (str path "FSYNC_SEP")) "1"))
+
+;; fs35 caps the whole-file read at 1 MiB. Apply smaller format limits
+;; before decoding or constructing any input for the provider.
+(defn- read-text [path :string maximum :i64] :string
+  (let [raw (scope-read path) n (bytes-count raw)]
+    (if (and (> n 1) (<= n (+ maximum 1)) (= (bytes-at raw 0) 1)
+             (loop [i 1]
+               (if (= i n) true
+                 (let [c (bytes-at raw i)]
+                   (and (or (= c 9) (= c 10) (and (>= c 32) (<= c 126))) (recur (+ i 1)))))))
+      (string-from-utf8 (bytes-slice raw 1 n)) "")))
+
+(defn- fixture-profile? [profile :string] :bool
+  (and (or (= profile "fixture-a") (= profile "fixture-b"))
+       (= (read-text (str "/profiles/" profile "/itonami.edn") 256)
+          (str "{:profile \"" profile "\" :inference {:provider :stdio-fixture-v1 :allow true :deny-hosts [\"openrouter\"]}}\n"))))
+
+(defn- session-key [profile :string session :string] :string (str profile "." session))
+(defn- session-path [key :string] :string (str state-dir "/" key))
+(defn- head-path [key :string] :string (str (session-path key) ".head"))
+(defn- turn-path [key :string n :i64] :string (str (session-path key) ".turn." n))
+(defn- record-prefix [key :string] :string (str "v1\t" key "\t"))
+
+;; Publish a complete file with the same write/fsync/rename/dir-fsync order
+;; as the native cron store. Return 1 on failure before rename, 2 when
+;; rename succeeded and durability is unknown, and 0 on success.
+(defn- publish [path :string data :string] :i64
+  (cond (not (= (fs (str pending-file "WRITE_SEP" data)) data)) 1
+        (not (sync? pending-file)) 1
+        (not (= (fs (str pending-file "RENAME_SEP" path)) "1")) 1
+        (not (sync? state-dir)) 2
+        :else 0))
+
+(defn- read-head [key :string] :i64
+  (let [path (head-path key) raw (read-text path 96) prefix (record-prefix key)]
+    (cond (= raw "") (if (exists? path) -2 -1)
+          (not (= (string-index-of raw prefix) 0)) -2
+          :else (let [n (turn-count (string-substring raw (string-length prefix) (string-length raw)))]
+                  (if (< n 0) -2 n)))))
+
+(defn- publish-head [key :string n :i64] :i64
+  (publish (head-path key) (str (record-prefix key) n)))
+
+(defn- read-turn [key :string n :i64] :string
+  (let [prefix (str (record-prefix key) n "\t")
+        raw (read-text (turn-path key n) (+ (* 2 text-limit) 97))]
+    (if (not (= (string-index-of raw prefix) 0)) ""
+      (let [pair (string-substring raw (string-length prefix) (string-length raw))]
+        (if (and (text? (head pair)) (text? (tail pair))) pair "")))))
+
+(defn- history-tail [key :string committed :i64] :string
+  (loop [n (max 1 (+ (- committed recent-turns) 1)) fields ""]
+    (if (> n committed) fields
+      (let [pair (read-turn key n)]
+        (if (= pair "") "!" (recur (+ n 1) (str fields "\t" pair)))))))
+
+;; All variable-sized command and transcript data live in a scalar arena
+;; scope. The fixed vector alone survives a request and stores active keys
+;; plus counts. Indices are vector offsets, not handles to scoped strings.
+(defn- index-match? [active :vector-i64 base :i64 key :string] :bool
+  (let [n (vector-at active base)]
+    (and (= n (string-length key))
+         (loop [i 0]
+           (if (= i n) true
+             (and (= (vector-at active (+ base 2 i)) (string-code-point-at key i))
+                  (recur (+ i 1))))))))
+
+(defn- find-slot [active :vector-i64 key :string] :i64
+  (loop [slot 0]
+    (if (= slot session-limit) -1
+      (let [base (* slot slot-width)]
+        (if (index-match? active base key) base (recur (+ slot 1)))))))
+
+(defn- active-count [active :vector-i64] :i64
+  (loop [slot 0 count 0]
+    (if (= slot session-limit) count
+      (recur (+ slot 1) (+ count (if (= (vector-at active (* slot slot-width)) 0) 0 1))))))
+
+(defn- store-slot [active :vector-i64 base :i64 key :string n :i64] :i64
+  (let [size (string-length key)
+        _ (vector-assoc! (vector-assoc! active base size) (+ base 1) n)]
+    (loop [i 0]
+      (if (= i size) 0
+        (let [_ (vector-assoc! active (+ base 2 i) (string-code-point-at key i))]
+          (recur (+ i 1)))))))
+
+(defn- open-session [active :vector-i64 key :string] :i64
+  (let [known (find-slot active key)]
+    (if (>= known 0) (say (str "ok\topen\t" (vector-at active (+ known 1))))
+      (let [base (find-slot active "") n (read-head key)]
+        (cond (< base 0) (refuse "session-limit")
+              (or (= n -2) (and (= n -1) (exists? (turn-path key 1)))) (refuse "history-invalid")
+              :else
+              (let [status (if (= n -1) (publish-head key 0) 0)]
+                (cond (= status 2) (let [_ (refuse "commit-unknown")] 74)
+                      (= status 1) (refuse "storage")
+                      :else (let [n (max 0 n) _ (store-slot active base key n)]
+                              (say (str "ok\topen\t" n))))))))))
+
+(defn- close-session [active :vector-i64 key :string] :i64
+  (let [base (find-slot active key)]
+    (if (< base 0) (refuse "session-closed")
+      (let [_ (vector-assoc! active base 0)] (say "ok\tclose")))))
+
+(defn- append-turn [active :vector-i64 base :i64 key :string n :i64 prompt :string answer :string] :i64
+  ;; The head is the commit point. A crash before it can leave a numbered
+  ;; orphan, which is replaced at the same index on the next attempt.
+  (let [pair (str (record-prefix key) n "\t" prompt "\t" answer)
+        staged (publish (turn-path key n) pair)]
+    (if (not (= staged 0)) (refuse "storage")
+      (let [committed (publish-head key n)]
+        (cond (= committed 2) (let [_ (refuse "commit-unknown")] 74)
+              (= committed 1) (refuse "storage")
+              :else (let [_ (vector-assoc! active (+ base 1) n)]
+                      (say (str "ok\tturn\t" n "\t" answer))))))))
+
+(defn- run-turn [active :vector-i64 key :string expected :i64 prompt :string] :i64
+  (let [base (find-slot active key)]
+    (cond (or (< expected 0) (not (text? prompt))) (refuse "input")
+          (< base 0) (refuse "session-closed")
+          (not (= expected (vector-at active (+ base 1)))) (refuse "stale-turn")
+          (= expected max-turn) (refuse "turn-limit")
+          (not (= expected (read-head key))) (refuse "history-invalid")
+          :else
+          (let [prior (history-tail key expected)]
+            (if (= prior "!") (refuse "history-invalid")
+              (let [n (+ expected 1)
+                    _ (say (str "provider\t" key "\t" n "\t" prompt prior))
+                    reply (stdin-line)
+                    prefix (str "answer\t" key "\t" n "\t")]
+                (cond (or (= reply "") (= reply "\u0000"))
+                        (let [_ (refuse "provider-unavailable")] 69)
+                      (not (= (string-index-of reply prefix) 0)) (refuse "provider-refused")
+                      :else (let [answer (string-substring reply (string-length prefix) (string-length reply))]
+                              (if (text? answer) (append-turn active base key n prompt answer)
+                                (refuse "provider-refused"))))))))))
+
+(defn- command [active :vector-i64] :i64
+  (let [line (stdin-line)]
+    (cond (or (= line "") (= line "quit")) -1
+          (= line "\u0000") (let [_ (refuse "frame")] 2)
+          (= line "status") (say (str "ok\tstatus\t" (active-count active)))
+          :else
+          (let [verb (head line) args (tail line)
+                profile (head args) rest (tail args) session (head rest) input (tail rest)
+                key (session-key profile session)]
+            (cond (not (or (= verb "open") (= verb "turn") (= verb "close"))) (refuse "command")
+                  (not (session-id? session)) (refuse "input")
+                  (and (not (= verb "turn")) (not (= rest session))) (refuse "input")
+                  (not (fixture-profile? profile)) (refuse "profile-refused")
+                  (= verb "open") (open-session active key)
+                  (= verb "close") (close-session active key)
+                  :else (run-turn active key (turn-count (head input)) (tail input)))))))
+
+(defn main [] :i64
+  (if (not (= (fs (str writer-lock "FLOCK_SEP")) "1"))
+    (let [_ (refuse "store-busy-or-unavailable")] 73)
+    (let [active (vector-alloc (* session-limit slot-width))
+          _ (say "ready\tstdio-fixture-v1")]
+      (loop [status (arena-scope (command active))]
+        (cond (= status 0) (recur (arena-scope (command active)))
+              (< status 0) 0
+              :else status)))))
