@@ -1,0 +1,117 @@
+;; Composed into the policy namespace by the standalone native gate.
+
+(def artifact "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+(def other-artifact "1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+(def bundle "bafkreiaon6d2zcs4rkqvaawtautnonn7wgj576fbqaosiyatocitp2y67e")
+(def endpoint "https://api.murakumo.cloud/v1/chat/completions")
+(def model "inkling-2-mini-sq-10")
+(def answer "合成結果: 予算12、決算9。\n")
+
+(defn- scope [name :string bundle-cid :string artifact-sha :string url :string served :string] [:ref :public-funds/Scope]
+  (record-new [:ref :public-funds/Scope] name bundle-cid artifact-sha "murakumo" url served))
+
+(defn- attempt [session :string run :string number :i64 digest :string] [:ref :public-funds/Attempt]
+  (record-new [:ref :public-funds/Attempt] session "job-1" run number digest))
+
+(defn- admission [pin [:ref :public-funds/Scope] id [:ref :public-funds/Attempt]
+                  state :string tools :i64 cap :i64 duration :i64] [:ref :public-funds/Admission]
+  (record-new [:ref :public-funds/Admission] pin id state tools cap duration))
+
+(defn- verified [pin [:ref :public-funds/Scope] id [:ref :public-funds/Attempt]
+                 permitted :bool expires :i64] [:ref :public-funds/Grant]
+  (record-new [:ref :public-funds/Grant] pin id permitted expires 32))
+
+(defn- admission-controls? [pin [:ref :public-funds/Scope] id [:ref :public-funds/Attempt]] :bool
+  (let [now 100000 grant (verified pin id true 150000)
+        turn (admission pin id "prepared" 0 32 3000)]
+    (and (public-funds-admission? pin turn grant now)
+         (not (public-funds-admission? pin turn (verified pin id false 150000) now))
+         (not (public-funds-admission? pin turn (verified pin id true now) now))
+         (not (public-funds-admission? pin turn (verified pin id true 102999) now))
+         (not (public-funds-admission? pin turn (verified pin id true 1000001) now))
+         (not (public-funds-admission? pin turn (verified pin (attempt "session-b" "run-1" 1 artifact) true 150000) now))
+         (not (public-funds-admission? pin turn (verified pin (attempt "session-a" "run-2" 1 artifact) true 150000) now))
+         (not (public-funds-admission? pin turn (verified pin (attempt "session-a" "run-1" 1 other-artifact) true 150000) now))
+         (not (public-funds-admission? pin (admission pin id "unknown" 0 32 3000) grant now))
+         (not (public-funds-admission? pin (admission pin id "consumed" 0 32 3000) grant now))
+         (not (public-funds-admission? pin (admission pin id "committed" 0 32 3000) grant now))
+         (not (public-funds-admission? pin (admission pin id "prepared" 1 32 3000) grant now))
+         (not (public-funds-admission? pin (admission pin id "prepared" 0 33 3000) grant now))
+         (not (public-funds-admission? pin (admission pin id "prepared" 0 32 90001) (verified pin id true 200000) now))
+         (not (public-funds-admission? pin
+                (admission (scope "other" bundle artifact endpoint model) id "prepared" 0 32 3000) grant now))
+         (not (public-funds-admission? pin
+                (admission (scope "awai-public-funds" "different-bundle" artifact endpoint model) id "prepared" 0 32 3000) grant now))
+         (not (public-funds-admission? pin
+                (admission (scope "awai-public-funds" bundle other-artifact endpoint model) id "prepared" 0 32 3000) grant now))
+         (not (public-funds-admission? pin
+                (admission (scope "awai-public-funds" bundle artifact "http://127.0.0.1" model) id "prepared" 0 32 3000) grant now))
+         (not (public-funds-admission? pin
+                (admission (scope "awai-public-funds" bundle artifact endpoint "reselected") id "prepared" 0 32 3000) grant now))
+         (not (public-funds-admission? pin
+                (admission pin (attempt "session-a" "run-1" 2 artifact) "prepared" 0 32 3000) grant now)))))
+
+(defn- origin [pin [:ref :public-funds/Scope] id [:ref :public-funds/Attempt]
+               unique :bool status :i64 response-id :string served :string
+               node :string finish :string input :i64 output :i64 total :i64 digest :string] [:ref :public-funds/Origin]
+  (record-new [:ref :public-funds/Origin] pin id unique status response-id served node finish input output total digest))
+
+(defn- receipt-controls? [pin [:ref :public-funds/Scope] id [:ref :public-funds/Attempt]] :bool
+  (let [turn (admission pin id "committed" 0 32 3000)
+        digest "3820c6984c6c3426f44f7b63f91895f647982bd73e4873d4eb8a4b921d67a295"
+        exact (origin pin id true 201 "reply-1" model "loopback-node" "stop" 7 4 11 digest)]
+    (and (public-funds-receipt? turn exact answer)
+         (public-funds-receipt? (admission pin id "consumed" 0 32 3000) exact answer)
+         (not (public-funds-receipt? (admission pin id "prepared" 0 32 3000) exact answer))
+         (= (public-funds-terminal true true) "eligible")
+         (= (public-funds-terminal true false) "ineligible")
+         (= (public-funds-terminal false true) "unknown")
+         (= (public-funds-terminal false false) "unknown")
+         (not (public-funds-receipt? turn exact "合成結果: 予算12、決算9。"))
+         (not (public-funds-receipt? turn exact "different\n"))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "reply-1" model "loopback-node" "stop" 7 4 11 artifact) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id false 201 "reply-1" model "loopback-node" "stop" 7 4 11 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "reply-1" "" "loopback-node" "stop" 7 4 11 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "reply-1" "other-model" "loopback-node" "stop" 7 4 11 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "" model "loopback-node" "stop" 7 4 11 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "reply-1" model "" "stop" 7 4 11 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "reply-1" model "loopback-node" "" 7 4 11 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 307 "reply-1" model "loopback-node" "stop" 7 4 11 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "reply-1" model "loopback-node" "stop" 7 -1 6 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "reply-1" model "loopback-node" "stop" 7 33 40 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin id true 201 "reply-1" model "loopback-node" "stop" 7 4 10 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin (attempt "session-b" "run-1" 1 artifact)
+                        true 201 "reply-1" model "loopback-node" "stop" 7 4 11 digest) answer))
+         (not (public-funds-receipt? turn
+                (origin pin (attempt "session-a" "run-2" 1 artifact)
+                        true 201 "reply-1" model "loopback-node" "stop" 7 4 11 digest) answer)))))
+
+(defn- header-controls? [] :bool
+  (let [name "x-murakumo-served-model"
+        seen (public-funds-observe-origin-header "" name "X-Murakumo-Served-Model" model)]
+    (and (= seen model)
+         (= (public-funds-observe-origin-header "" name "X-Murakumo-Node" model) "")
+         (= (public-funds-observe-origin-header seen name name model) ":")
+         (= (public-funds-observe-origin-header "" name name (str model ", " model)) ":")
+         (= (public-funds-observe-origin-header "" name name "") ":")
+         (= (public-funds-observe-origin-header ":" name name model) ":"))))
+
+(defn main [] :i64
+  (let [pin (scope "awai-public-funds" bundle artifact endpoint model)
+        id (attempt "session-a" "run-1" 1 artifact)]
+    (cond (not (admission-controls? pin id)) 1
+          (not (receipt-controls? pin id)) 2
+          (not (header-controls?)) 3
+          :else 0)))

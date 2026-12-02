@@ -1,0 +1,10 @@
+(ns test.headless-runtime-profile-probe (:export [main]))
+
+(defn main [] :i64
+  (let [mode (typed-cap-call 38 :string :string "0")]
+    (if (string=? mode "stdin")
+      (let [value (typed-cap-call 41 :string :string "1")
+            _ (typed-cap-call 37 :string :string value)] 0)
+      (let [value (typed-cap-call 35 :bytes :bytes
+                    (string-to-utf8 "\u0000KFR1\u0000/probe.txt"))
+            _ (typed-cap-call 37 :string :string (string-from-i64 (bytes-count value)))] 0))))

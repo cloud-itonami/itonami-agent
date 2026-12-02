@@ -1,0 +1,146 @@
+(ns agent-cli.public-funds-broker-policy
+  (:export [public-funds-admission? public-funds-observe-origin-header public-funds-receipt? public-funds-terminal])
+  (:schemas
+   {:public-funds/Scope
+    [:record :public-funds/Scope
+     [[:profile :string] [:bundle :string] [:artifact :string] [:rail :string]
+      [:endpoint :string] [:model :string]]]
+    :public-funds/Attempt
+    [:record :public-funds/Attempt
+     [[:session :string] [:job :string] [:run :string] [:number :i64] [:input-sha256 :string]]]
+    :public-funds/Grant
+    [:record :public-funds/Grant
+     [[:scope [:ref :public-funds/Scope]] [:attempt [:ref :public-funds/Attempt]]
+      [:permitted :bool] [:expires-ms :i64] [:output-cap :i64]]]
+    :public-funds/Admission
+    [:record :public-funds/Admission
+     [[:scope [:ref :public-funds/Scope]] [:attempt [:ref :public-funds/Attempt]]
+      [:ledger-state :string] [:tools :i64] [:output-cap :i64] [:remaining-ms :i64]]]
+    :public-funds/Origin
+    [:record :public-funds/Origin
+     [[:scope [:ref :public-funds/Scope]] [:attempt [:ref :public-funds/Attempt]]
+      [:unique :bool] [:status :i64] [:response-id :string] [:served-model :string]
+      [:node :string] [:finish :string] [:input-tokens :i64] [:output-tokens :i64]
+      [:total-tokens :i64] [:stdout-sha256 :string]]]}))
+
+(defn- ascii-token? [s :string maximum :i64] :bool
+  (let [raw (string-to-utf8 s) size (bytes-count raw)]
+    (and (> size 0) (<= size maximum)
+         (loop [i 0]
+           (if (= i size) true
+             (let [c (bytes-at raw i)]
+               (and (or (and (>= c 48) (<= c 57)) (and (>= c 65) (<= c 90))
+                        (and (>= c 97) (<= c 122)) (= c 45) (= c 46) (= c 95))
+                    (recur (+ i 1)))))))))
+
+(defn- digest? [s :string] :bool
+  (let [raw (string-to-utf8 s)]
+    (and (= (bytes-count raw) 64)
+         (loop [i 0]
+           (if (= i 64) true
+             (let [c (bytes-at raw i)]
+               (and (or (and (>= c 48) (<= c 57)) (and (>= c 97) (<= c 102)))
+                    (recur (+ i 1)))))))))
+
+(defn- origin-header-name? [name :string lower :string] :bool
+  (let [raw (string-to-utf8 name) expected (string-to-utf8 lower) size (bytes-count expected)]
+    (and (= (bytes-count raw) size)
+         (loop [i 0]
+           (if (= i size) true
+             (let [c (bytes-at raw i)
+                   folded (if (and (>= c 65) (<= c 90)) (+ c 32) c)]
+               (and (= folded (bytes-at expected i)) (recur (+ i 1)))))))))
+
+;; Fold the *raw* header pairs from one response, once per desired field.
+;; Empty means absent. A duplicate or invalid value poisons the field.
+(defn public-funds-observe-origin-header [observed :string lower-name :string
+                                          raw-name :string raw-value :string] :string
+  (if (origin-header-name? raw-name lower-name)
+    (if (and (= observed "") (ascii-token? raw-value 128)) raw-value ":")
+    observed))
+
+(defn- same-scope? [a [:ref :public-funds/Scope] b [:ref :public-funds/Scope]] :bool
+  (and (= (record-get [:ref :public-funds/Scope] a :profile) (record-get [:ref :public-funds/Scope] b :profile))
+       (= (record-get [:ref :public-funds/Scope] a :bundle) (record-get [:ref :public-funds/Scope] b :bundle))
+       (= (record-get [:ref :public-funds/Scope] a :artifact) (record-get [:ref :public-funds/Scope] b :artifact))
+       (= (record-get [:ref :public-funds/Scope] a :rail) (record-get [:ref :public-funds/Scope] b :rail))
+       (= (record-get [:ref :public-funds/Scope] a :endpoint) (record-get [:ref :public-funds/Scope] b :endpoint))
+       (= (record-get [:ref :public-funds/Scope] a :model) (record-get [:ref :public-funds/Scope] b :model))))
+
+(defn- public-funds-scope? [scope [:ref :public-funds/Scope]] :bool
+  (and (= (record-get [:ref :public-funds/Scope] scope :profile) "awai-public-funds")
+       (ascii-token? (record-get [:ref :public-funds/Scope] scope :bundle) 128)
+       (digest? (record-get [:ref :public-funds/Scope] scope :artifact))
+       (= (record-get [:ref :public-funds/Scope] scope :rail) "murakumo")
+       (= (record-get [:ref :public-funds/Scope] scope :endpoint) "https://api.murakumo.cloud/v1/chat/completions")
+       (ascii-token? (record-get [:ref :public-funds/Scope] scope :model) 128)))
+
+(defn- same-attempt? [a [:ref :public-funds/Attempt] b [:ref :public-funds/Attempt]] :bool
+  (let [session (record-get [:ref :public-funds/Attempt] a :session)
+        job (record-get [:ref :public-funds/Attempt] a :job)
+        run (record-get [:ref :public-funds/Attempt] a :run)
+        input (record-get [:ref :public-funds/Attempt] a :input-sha256)]
+    (and (ascii-token? session 128) (= session (record-get [:ref :public-funds/Attempt] b :session))
+         (ascii-token? job 96) (= job (record-get [:ref :public-funds/Attempt] b :job))
+         (ascii-token? run 128) (= run (record-get [:ref :public-funds/Attempt] b :run))
+         (digest? input) (= input (record-get [:ref :public-funds/Attempt] b :input-sha256))
+         (= (record-get [:ref :public-funds/Attempt] a :number) 1)
+         (= (record-get [:ref :public-funds/Attempt] b :number) 1))))
+
+;; All arguments come from the registered host, verified one-use authority
+;; and leased journal. Grant is an admission decision, never the Bearer.
+;; The broker still has to consume the attempt durably before starting the send.
+(defn public-funds-admission? [registered [:ref :public-funds/Scope]
+                               turn [:ref :public-funds/Admission]
+                               grant [:ref :public-funds/Grant] now-ms :i64] :bool
+  (let [scope (record-get [:ref :public-funds/Admission] turn :scope)
+        expires (record-get [:ref :public-funds/Grant] grant :expires-ms)
+        duration (record-get [:ref :public-funds/Admission] turn :remaining-ms)
+        cap (record-get [:ref :public-funds/Admission] turn :output-cap)]
+    (and (public-funds-scope? registered) (same-scope? registered scope)
+         (same-scope? scope (record-get [:ref :public-funds/Grant] grant :scope))
+         (same-attempt? (record-get [:ref :public-funds/Admission] turn :attempt)
+                        (record-get [:ref :public-funds/Grant] grant :attempt))
+         (= (record-get [:ref :public-funds/Admission] turn :ledger-state) "prepared")
+         (= (record-get [:ref :public-funds/Admission] turn :tools) 0)
+         (record-get [:ref :public-funds/Grant] grant :permitted)
+         (> now-ms 0) (> expires now-ms) (<= (- expires now-ms) 900000)
+         (> duration 0) (<= duration 90000) (<= duration (- expires now-ms))
+         (> cap 0) (<= cap (record-get [:ref :public-funds/Grant] grant :output-cap)))))
+
+;; Only the trusted origin decoder may construct Origin. Its unique flag
+;; requires unambiguous metadata from one authenticated HTTP response, including
+;; the authoritative served-model header. There is no public body.model input.
+(defn public-funds-receipt? [turn [:ref :public-funds/Admission]
+                             origin [:ref :public-funds/Origin] stdout :string] :bool
+  (let [scope (record-get [:ref :public-funds/Admission] turn :scope)
+        state (record-get [:ref :public-funds/Admission] turn :ledger-state)
+        cap (record-get [:ref :public-funds/Admission] turn :output-cap)
+        status (record-get [:ref :public-funds/Origin] origin :status)
+        finish (record-get [:ref :public-funds/Origin] origin :finish)
+        input (record-get [:ref :public-funds/Origin] origin :input-tokens)
+        output (record-get [:ref :public-funds/Origin] origin :output-tokens)
+        total (record-get [:ref :public-funds/Origin] origin :total-tokens)
+        raw (string-to-utf8 stdout) size (bytes-count raw)]
+    (and (public-funds-scope? scope) (same-scope? scope (record-get [:ref :public-funds/Origin] origin :scope))
+         (same-attempt? (record-get [:ref :public-funds/Admission] turn :attempt)
+                        (record-get [:ref :public-funds/Origin] origin :attempt))
+         (record-get [:ref :public-funds/Origin] origin :unique)
+         (or (= state "consumed") (= state "committed"))
+         (= (record-get [:ref :public-funds/Admission] turn :tools) 0) (> cap 0)
+         (>= status 200) (<= status 299)
+         (ascii-token? (record-get [:ref :public-funds/Origin] origin :response-id) 128)
+         (= (record-get [:ref :public-funds/Origin] origin :served-model)
+            (record-get [:ref :public-funds/Scope] scope :model))
+         (ascii-token? (record-get [:ref :public-funds/Origin] origin :node) 128)
+         (or (= finish "stop") (= finish "length"))
+         (>= input 0) (>= output 0) (<= output cap)
+         (>= total input) (= (- total input) output)
+         (> size 1) (<= size 2049) (= (bytes-at raw (- size 1)) 10)
+         (= (sh-bytes (vector-i64-from-bytes raw))
+            (record-get [:ref :public-funds/Origin] origin :stdout-sha256)))))
+
+;; Readback is separate from admission. An older KLR1-only commit can be
+;; terminal and ineligible; an unproven terminal outcome remains unknown.
+(defn public-funds-terminal [committed :bool receipt-valid :bool] :string
+  (if committed (if receipt-valid "eligible" "ineligible") "unknown"))

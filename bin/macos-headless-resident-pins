@@ -1,0 +1,23 @@
+# Sourced by the launcher and build. This is the fixed-response Darwin candidate.
+resident_amu_revision=3f07eea1ea154b533d243a0e16c1ae6d37c625e5
+resident_amu_cli_sha=79981f90318d57202e36556b01fc2b946f151486194c2c0e6b8fc25eaf9f5d65
+resident_amu_compiler_sha=c42113d89673128f99663f737361795c2112763fc9b8713862adab1bd35f3625
+resident_amu_packager_sha=7dc0af44370191b6b74a1e9340a13d72ad7f97b5716b3ab3ae0228121a386ef9
+resident_amu_fixture_sha=a76f0fc7fac668c7994753240ae79dd3a2ed07b7a7181e840c5b23678d32d7fa
+resident_amu_receipt_sha=bf13a3a45cb40720023986ae9cb92bf9d9b363e77afe95aa3c93049f37d26a68
+
+resident_sha256() {
+  digest=$(/usr/bin/shasum -a 256 < "$1") || return 1
+  printf '%s\n' "${digest%% *}"
+}
+
+resident_image_pin() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && [ "$(resident_sha256 "$1")" = "$2" ] &&
+    /usr/bin/codesign --verify --strict "$1"
+}
+
+resident_toolchain_pins() {
+  resident_image_pin "$1/amu-cli.macho" "$resident_amu_cli_sha" &&
+    resident_image_pin "$1/amu-full-root.macho" "$resident_amu_compiler_sha" &&
+    resident_image_pin "$1/kotoba-packager-root.macho" "$resident_amu_packager_sha"
+}

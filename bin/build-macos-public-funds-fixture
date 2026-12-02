@@ -36,7 +36,22 @@ case "$parent" in "$repo/.agent-output"|"$repo/.agent-output/"*) ;; *) exit 2 ;;
 out="$parent/$(basename "$2")"
 mkdir "$out"
 mkdir "$out/bin" "$out/public-funds-fixture"
-cp "$repo/bin/itonami-agent" "$repo/bin/run-public-funds-fixture" "$out/bin/"
+cp "$repo/bin/run-public-funds-fixture" "$out/bin/"
+# Insert the opt-in only in the diagnostic package. Require an exact splice
+# point so a future product launcher change cannot silently bypass this gate.
+awk '
+  { print }
+  /^  -p\|--profile\)$/ {
+    count++
+    print "    if [ \"$#\" -eq 4 ] && [ \"$1\" = -p ] && [ \"$2\" = awai-public-funds ] && [ \"$3\" = -z ] &&"
+    print "       [ \"${ITONAMI_PUBLIC_FUNDS_FIXTURE:-}\" = 1 ] && [ -x \"$HERE/run-public-funds-fixture\" ]; then"
+    print "      exec /bin/sh \"$HERE/run-public-funds-fixture\" \"$4\""
+    print "    fi"
+  }
+  END { if (count != 1) exit 2 }
+' "$repo/bin/itonami-agent" > "$out/bin/itonami-agent"
+/bin/sh -n "$out/bin/itonami-agent"
+chmod 700 "$out/bin/itonami-agent"
 pkg="$out/public-funds-fixture"
 cp "$repo/test/native/public_funds_profile.sha256" "$pkg/profile.sha256"
 cd "$pkg"

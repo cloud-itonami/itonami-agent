@@ -1,0 +1,88 @@
+#!/bin/sh
+# Use the pinned native compiler and package recipe in an owned worktree directory.
+set -eu
+umask 077
+export LC_ALL=C
+
+if { [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; } || [ "$(/usr/bin/uname -sm)" != 'Darwin arm64' ]; then
+  printf '%s\n' 'usage on Darwin arm64: build-macos-headless-resident PINNED_AMU_CHECKOUT FRESH_ABSOLUTE_AGENT_OUTPUT_DIR [VERIFIED_AMU_BUNDLE]' >&2
+  exit 2
+fi
+repo=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
+amu=$(CDPATH= cd -- "$1" && pwd -P)
+. "$repo/bin/macos-headless-resident-pins"
+tool_dir="$amu/seed/bootstrap/aarch64-macos"
+compiler="$tool_dir/amu-full-root.macho"
+packager="$tool_dir/kotoba-packager-root.macho"
+
+[ "$(git -C "$amu" rev-parse HEAD)" = "$resident_amu_revision" ] && resident_toolchain_pins "$tool_dir" || {
+  printf '%s\n' 'resident build requires the exact pinned Amu native tools' >&2
+  exit 2
+}
+bundle=""
+amu_receipt_sha=""
+if [ "$#" -eq 3 ]; then
+  bundle=$(CDPATH= cd -- "$3" && pwd -P)
+  [ "$(resident_sha256 "$bundle/receipt.json")" = "$resident_amu_receipt_sha" ] &&
+    resident_toolchain_pins "$bundle" && resident_image_pin "$bundle/resident.macho" "$resident_amu_fixture_sha" || {
+      printf '%s\n' 'candidate host bundle differs from the exact upstream artifact' >&2
+      exit 2
+    }
+  amu_receipt_sha=$(resident_sha256 "$bundle/receipt.json")
+fi
+
+case "$2" in /*) ;; *) exit 2 ;; esac
+parent=$(CDPATH= cd -- "$(dirname "$2")" && pwd -P)
+case "$parent" in
+  "$repo/.agent-output"|"$repo/.agent-output/"*) ;;
+  *) printf '%s\n' 'use a fresh build directory in the current worktree .agent-output' >&2; exit 2 ;;
+esac
+out="$parent/$(basename "$2")"
+mkdir "$out"
+cd "$out"
+cp "$repo/kotoba/agent_cli/headless_resident.kotoba" source.kotoba
+source_sha=$(resident_sha256 source.kotoba)
+printf 'KSL1\nentry /source.kotoba\nfile %s /source.kotoba\n' "$source_sha" > source.ksl
+"$compiler" compile /source.kotoba --target aarch64-macos --output program.kseed \
+  --source-lock source.ksl --source-lock-sha256 "$(resident_sha256 source.ksl)" 3<. > compile.log
+
+pack() {
+  symbol=$1 profile=$2 image=$3
+  "$compiler" extract-native program.kseed --symbol "$symbol" --output "$symbol.raw" 3<. > "$symbol.log"
+  offset=$(sed -n 's/^.*:offset \([0-9][0-9]*\), :length [0-9][0-9]*, :arity 0}$/\1/p' "$symbol.log")
+  [ -n "$offset" ]
+  "$packager" "$image" "$symbol.raw" "$profile" "$offset" /source.kotoba 3<.
+  chmod 700 "$image"
+  set --
+  if [ "$profile" = amu-program-resident-v1 ]; then
+    set -- --pagesize=4096
+  fi
+  /usr/bin/codesign --force --sign - --identifier org.kotoba.amu.program.v1 --timestamp=none \
+    --digest-algorithm=sha256 "$@" -- "$image"
+  /usr/bin/codesign --verify --strict "$image"
+}
+pack main amu-program-resident-v1 resident.macho
+pack self-test fs2-cli-stdio-general-command self-test.macho
+pack store-test fs2-cli-stdio-general store-test.macho
+./self-test.macho
+{
+  printf '%s\n' 'format=itonami.headless-resident-build.v1'
+  printf 'agent_revision=%s\n' "$(git -C "$repo" rev-parse HEAD)"
+  printf 'amu_revision=%s\nsource_sha256=%s\n' "$resident_amu_revision" "$source_sha"
+  printf 'compiler_sha256=%s\npackager_sha256=%s\n' "$resident_amu_compiler_sha" "$resident_amu_packager_sha"
+  printf 'launcher_sha256=%s\namu_launcher_and_broker_sha256=%s\n' \
+    "$(resident_sha256 "$repo/bin/itonami-agent")" "$resident_amu_cli_sha"
+  printf '%s\n' 'runtime_profile=amu-program-resident-v1'
+  printf 'container_sha256=%s\nresident_sha256=%s\n' "$(resident_sha256 program.kseed)" "$(resident_sha256 resident.macho)"
+  printf 'self_test_sha256=%s\nself_test=pass\n' "$(resident_sha256 self-test.macho)"
+  printf 'store_test_sha256=%s\n' "$(resident_sha256 store-test.macho)"
+  if [ -n "$amu_receipt_sha" ]; then printf 'amu_receipt_sha256=%s\n' "$amu_receipt_sha"; fi
+} > build-receipt.txt
+cat build-receipt.txt
+if [ -n "$bundle" ]; then
+  mkdir bin headless-resident
+  cp "$repo/bin/itonami-agent" "$repo/bin/macos-headless-resident-pins" bin/
+  cp "$bundle/amu-cli.macho" "$bundle/amu-full-root.macho" "$bundle/kotoba-packager-root.macho" headless-resident/
+  cp "$bundle/receipt.json" headless-resident/amu-receipt.json
+  cp resident.macho build-receipt.txt headless-resident/
+fi

@@ -1,8 +1,10 @@
 # Native public-funds on-demand fixture
 
-The ordinary `itonami-agent -p awai-public-funds -z` entry selects one
-Darwin arm64 fixture package only when explicitly enabled. The source launcher
-and the packaged launcher without that opt-in return 78. The fixture refuses
+The Darwin arm64 diagnostic builder adds an explicit fixture opt-in to its
+private copy of the ordinary `itonami-agent -p awai-public-funds -z` entry.
+The source launcher retains the closed product policy and returns 78 even
+with the fixture environment flag. The diagnostic launcher without opt-in
+also returns 78. The fixture refuses
 other profiles, mutable profile members and arbitrary questions, and accepts
 only the checked-in fictional task. It uses the repository's existing
 awai-public-funds bundle CID. The fixture pins every tracked member byte for
@@ -103,6 +105,11 @@ request for the logical public URL with one model, 32 output tokens and
 `stream: false`. Only the synthetic origin sees a literal loopback POST.
 Exchange refusal, revocation and expiry result in zero origin traffic. A
 dropped response yields an unknown outcome with one origin attempt.
+
+The merged [native broker policy](native-public-funds-broker-policy.md)
+owns product admission, receipt eligibility and recovery. This fixture tests
+the same-attempt HTTP handoff through the fixed Dev components without
+installing an authenticated native broker.
 
 The fixed gateway verifies the original model at the synthetic origin
 boundary and returns `X-Murakumo-Served-Model` on the same successful JSON
