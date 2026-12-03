@@ -28,7 +28,8 @@ a composer and a status bar.
   **Waiting** / **Needs you** / **Done**, filterable, searchable; a Needs-you
   item shows its question and option labels for reading only — answering is
   not done from this view. Orca CLI is not required to display either view.
-- The Rust side is a thin host (`awai_host_info` only).
+- The Rust host exposes `awai_host_info`. A staged macOS Worktrees reader
+  can be enabled after the shared operation broker and consent are integrated.
 
 - Automations (scheduled, event-waiting, PR watch) are intentionally not part of this app.
 Tracking: [AWAI-3327](https://linear.app/kotobalabs/issue/AWAI-3327),
@@ -95,6 +96,54 @@ The unsigned `.app` lands in `src-tauri/target/release/bundle/macos/`.
 signing identity or entitlements are committed. Signing, notarization and a
 universal (Intel + Apple silicon) build are separate claims and are not
 verified here.
+
+## Yataverse Worktrees (item #525)
+
+The macOS host registers one argument-free, read-only command,
+`yataverse_list_worktrees`. It reads up to 100 projected `GitWorktree` rows
+from `ri.ontology.yataverse.ontology.storage-worktree` at
+`http://127.0.0.1:8788`. It returns the projected rows and a `hasMore` flag.
+The resident bearer is looked up in the macOS Keychain with service
+`yataverse-osdk-loopback` and account `127.0.0.1:8788`, using Yataverse's
+existing generic-password lookup. The HTTP request has a fixed destination,
+no proxy or redirects, and a bounded response. Keychain contents, raw response
+bodies and continuation tokens stay in the native host.
+
+The command remains outside the WebView's capability pending integration with
+the shared operation broker and per-operation consent. The snapshot import,
+Items import, chat and bots continue to use their current paths.
+
+The [Desktop Yataverse read tests](../.github/workflows/desktop-yataverse-read.yml)
+compile the projection with `@osdk/maker` 0.94.0 and generate typed definitions
+with `@osdk/generator` 2.95.0. The tests compare the projected fields and link
+keys with the upstream v1 model at
+`8161c2cde09d8d7281961c595d61aeae04b40768` and use `@osdk/client` 2.95.0 for
+list, pagination, get, `where`, count and `GitWorktree.repo` /
+`GitRepo.worktrees` over a disposable loopback server with two synthetic rows.
+They check the native GET wire shape and authorization failures. The macOS
+tests separately exercise the bounded native response decoder and Tauri's
+IPC access checks using a mock WebView and a sentinel handler.
+
+General Items uses the existing `itonami.items.v1` JSON fixtures and import.
+The proposed read-only Items v1 list/get contract covers four fields (`id`,
+`title`, `status`, `updatedAt`), the app's four statuses, and server-side
+visibility. Desktop needs the pinned registry entry and passing synthetic
+authorization fixtures from Yataverse item #622 before connecting that read.
+
+The [Worktrees v0.1 acceptance contract](https://linear.app/kotobalabs/issue/AWAI-4003#comment-15c0558f)
+requires matching descriptor, runtime and adapter bindings. The vendored chat
+runtime is pinned at `18b8698c475c`; the contract references `e58ae70b4`. The
+candidate needs a supported trusted-host adapter, a Worktrees operation
+declaration and one-shot consent bound to the session and call. Acceptance
+requires one IPC and one native query on approval, and neither on denial,
+cancellation, undeclared calls or reused and expired consent. A passing
+synthetic resident test does not establish compatibility with a running
+resident deployment.
+
+Bots, Sessions and Automations each need an agreed model, a supported local
+read route and their own broker operation. A future action needs typed
+parameters and separate consent bound to the specific target and inputs
+before invoking `applyAction`.
 
 ## Worktrees snapshot
 

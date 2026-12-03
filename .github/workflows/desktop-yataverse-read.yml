@@ -1,0 +1,45 @@
+name: Desktop Yataverse read tests
+
+on:
+  pull_request:
+    paths:
+      - 'app/src-tauri/**'
+      - 'app/test/osdk/**'
+      - '.github/workflows/desktop-yataverse-read.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-yataverse-read:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: network-awai/app-itonami-yataverse
+          ref: 8161c2cde09d8d7281961c595d61aeae04b40768
+          path: yataverse-contract
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.17.1
+          run_install: false
+      - name: Verify generated Worktrees reads against the pinned synthetic loopback server
+        run: |
+          test_dir="$RUNNER_TEMP/itonami-osdk"
+          mkdir -p "$test_dir/yataverse/src"
+          cp app/test/osdk/* "$test_dir/"
+          cp -R yataverse-contract/src/osdk "$test_dir/yataverse/src/"
+          pnpm --dir "$test_dir" install --frozen-lockfile --ignore-scripts
+          ITONAMI_APP="$GITHUB_WORKSPACE/app" pnpm --dir "$test_dir" test
+      - name: Verify the native reader and Tauri IPC permissions
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          mkdir -p app/dist
+          printf '<!doctype html><title>Itonami native test</title>\n' > app/dist/index.html
+          cargo +1.95.0 test --locked --lib --manifest-path app/src-tauri/Cargo.toml
