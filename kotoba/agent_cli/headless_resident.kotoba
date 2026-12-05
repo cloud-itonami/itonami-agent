@@ -1,0 +1,214 @@
+(ns agent-cli.headless-resident
+  (:export [main self-test store-test])
+  (:schemas
+   {:kotoba.llm/generate-request
+    [:record :kotoba.llm/generate-request
+     [[:model :keyword] [:system :string] [:prompt :string]
+      [:max-output-tokens :i64] [:temperature-milli :i64]]]
+    :kotoba.llm/result
+    [:variant :kotoba.llm/result
+     [[:ok [:record :kotoba.llm/completion
+             [[:text :string] [:finish-reason :keyword]
+              [:usage [:record :kotoba.llm/usage
+                       [[:input-tokens :i64] [:output-tokens :i64]]]]]]]
+      [:error [:record :kotoba.llm/error
+                [[:code :keyword] [:message :string] [:retryable :bool]]]]]]}))
+
+;; The host owns the active session scope, request grant and broker journal.
+;; App input and output below are carried by Amu without modifying KRC1/KRO1.
+(def system-prompt "Itonami headless resident v1")
+(def first-head "00000000000000000000000000000000\n")
+(def hex-chars "0123456789abcdef")
+(def tail-limit 4)
+(def text-limit 1024)
+
+(defn- say [message :string] :i64
+  (let [_ (typed-cap-call :io/write :string :string (str "itonami:" message "\n"))] 0))
+
+(defn- first-field [value :string separator :string] :string
+  (let [cut (string-index-of value separator)]
+    (if (< cut 0) value (string-substring value 0 cut))))
+
+(defn- rest-fields [value :string separator :string] :string
+  (let [cut (string-index-of value separator)]
+    (if (< cut 0) "" (string-substring value (+ cut 1) (string-length value)))))
+
+(defn- digit [point :i64] :i64
+  (cond (and (>= point 48) (<= point 57)) (- point 48)
+        (and (>= point 97) (<= point 102)) (- point 87)
+        :else -1))
+
+(defn- hex? [text :string maximum :i64] :bool
+  (let [n (string-length text)]
+    (and (> n 0) (<= n maximum) (= (mod n 2) 0)
+         (loop [i 0]
+           (if (= i n) true
+             (and (>= (digit (string-code-point-at text i)) 0) (recur (+ i 1))))))))
+
+(defn- turn-id? [id :string] :bool
+  (and (= (string-length id) 32) (hex? id 32) (not (= (str id "\n") first-head))))
+
+(defn- hex-digit [value :i64] :string (string-substring hex-chars value (+ value 1)))
+
+(defn- encode [value :string] :string
+  (let [raw (string-to-utf8 value)]
+    (loop [i 0 output ""]
+      (if (= i (bytes-count raw)) output
+        (let [b (bytes-at raw i)]
+          (recur (+ i 1) (str output (hex-digit (quot b 16)) (hex-digit (mod b 16)))))))))
+
+;; This candidate accepts printable ASCII prompts. App control and result
+;; lines stay separate from user text, which is hex-framed on disk and output.
+(defn- decode [value :string] :string
+  (if (not (hex? value (* 2 text-limit))) ""
+    (loop [i 0 output (vector-alloc 0)]
+      (if (= i (string-length value)) (string-from-utf8 (bytes-from-vector-i64 output))
+        (let [b (+ (* 16 (digit (string-code-point-at value i))) (digit (string-code-point-at value (+ i 1))))]
+          (if (or (< b 32) (> b 126)) "" (recur (+ i 2) (vector-conj output b))))))))
+
+(defn- fs [command :string] :string (typed-cap-call 35 :string :string command))
+(defn- exists? [path :string] :bool (= (fs (str path "EXISTS_SEP")) "1"))
+(defn- sync? [path :string] :bool (= (fs (str path "FSYNC_SEP")) "1"))
+
+(defn- read-record [path :string maximum :i64] :string
+  (let [request (string-to-utf8 (str "\u0000KFR1\u0000" path))
+        raw (typed-cap-call 35 :bytes :bytes request) n (bytes-count raw)]
+    (cond (and (= n 1) (= (bytes-at raw 0) 0) (not (exists? path))) ""
+          (and (> n 1) (<= n (+ maximum 1)) (= (bytes-at raw 0) 1))
+            (string-from-utf8 (bytes-slice raw 1 n))
+          :else "!")))
+
+(defn- publish [path :string data :string] :i64
+  (cond (not (= (fs (str "/data/stagingWRITE_SEP" data)) data)) 1
+        (not (sync? "/data/staging")) 1
+        (not (= (fs (str "/data/stagingRENAME_SEP" path)) "1")) 1
+        (not (sync? "/data")) 2
+        :else 0))
+
+(defn- exchange? [value :string] :bool
+  (and (not (= (decode (first-field value "|")) "")) (not (= (decode (rest-fields value "|")) ""))))
+
+(defn- history-count [history :string] :i64
+  (loop [remaining history n 0]
+    (cond (= remaining "") n
+          (or (= n tail-limit) (< (string-index-of remaining "\n") 0)
+              (not (exchange? (first-field remaining "\n")))) -1
+          :else (recur (rest-fields remaining "\n") (+ n 1)))))
+
+(defn- load-head [] :string
+  (let [raw (read-record "/data/head" 16500)
+        id (first-field raw "\n") history (rest-fields raw "\n")]
+    (cond (or (= raw "") (= raw first-head)) first-head
+          (and (turn-id? id) (> (history-count history) 0)) raw
+          :else "!")))
+
+(defn- pending? [value :string] :bool
+  (and (turn-id? (first-field value "|")) (not (= (decode (rest-fields value "|")) ""))))
+
+(defn- load-pending [] :string
+  (let [value (read-record "/data/pending" 2081)]
+    (if (or (= value "") (pending? value)) value "!")))
+
+(defn- prompt-for [history :string question :string] :string
+  (loop [remaining history prompt ""]
+    (if (= remaining "") (str prompt "user: " (decode question))
+      (let [exchange (first-field remaining "\n")]
+        (recur (rest-fields remaining "\n")
+               (str prompt "user: " (decode (first-field exchange "|"))
+                    "\nassistant: " (decode (rest-fields exchange "|")) "\n"))))))
+
+(defn- preparation [head :string pending :string id :string question :string] :i64
+  (let [last (first-field head "\n") submitted (str id "|" question)]
+    (cond (or (not (turn-id? id)) (= (decode question) "")) (say "refused|input")
+          (= last id) (say "refused|already-applied")
+          (and (not (= pending "")) (not (= (first-field pending "|") last))
+               (not (= pending submitted))) (say "refused|unresolved")
+          :else
+          (let [saved (if (= pending submitted) (if (sync? "/data") 0 2) (publish "/data/pending" submitted))]
+            (if (= saved 0) (say (str "prepared|" id "|" (encode (prompt-for (rest-fields head "\n") question))))
+              (let [_ (say "refused|pending-storage")] 74))))))
+
+(defn- apply-answer [head :string pending :string id :string answer :string in :i64 out :i64] :i64
+  (let [history (rest-fields head "\n")
+        tail (if (= (history-count history) tail-limit) (rest-fields history "\n") history)
+        content (str id "\n" tail (rest-fields pending "|") "|" (encode answer) "\n")]
+    (if (= (publish "/data/head" content) 0)
+      (say (str "saved|" id "|" (encode answer) "|" in "|" out))
+      (let [_ (say "refused|head-storage")] 74))))
+
+(defn- generate [head :string pending :string id :string] :i64
+  (cond (or (not (turn-id? id)) (= id (first-field head "\n"))
+            (not (= (first-field pending "|") id))) (say "refused|pending")
+        (not (sync? "/data")) (let [_ (say "refused|pending-storage")] 74)
+        :else (let [request (record-new [:ref :kotoba.llm/generate-request]
+                    :synthetic/model system-prompt (prompt-for (rest-fields head "\n") (rest-fields pending "|")) 42 125)
+          result (typed-cap-call :llm/generate [:ref :kotoba.llm/generate-request] [:ref :kotoba.llm/result] request)]
+      (match-variant result [:ref :kotoba.llm/result]
+        (:ok completion
+          (let [usage (:usage completion) answer (:text completion)]
+            (if (and (= (:finish-reason completion) :synthetic/stop) (= answer "fixture answer")
+                     (= (:input-tokens usage) 7) (= (:output-tokens usage) 1))
+              (apply-answer head pending id answer 7 1)
+              (let [_ (say "refused|unexpected-completion")] 65))))
+        (:error failure (let [_ (say "refused|provider-error")] 65))))))
+
+(defn- recovery [head :string pending :string id :string] :i64
+  (let [wire (typed-cap-call 35 :bytes :bytes (bytes-from-vector-i64 []))
+        n (bytes-count wire) payload "fixture answer:synthetic/stop"]
+    (cond (or (not (turn-id? id)) (not (= n (+ 64 (string-byte-length payload))))) (let [_ (say "refused|recovery-result")] 65)
+          ;; The broker validated the complete result for this pair. This
+          ;; candidate applies only the exact fixed completion payload and usage.
+          (not (and (= (bytes-at wire 12) 1) (= (bytes-at wire 32) 7) (= (bytes-at wire 40) 1)
+                    (= (string-from-utf8 (bytes-slice wire 64 n)) payload)))
+            (let [_ (say "refused|recovery-result")] 65)
+          (= id (first-field head "\n"))
+            (if (sync? "/data") (say (str "already-applied|" id)) (let [_ (say "refused|head-storage")] 74))
+          (not (= (first-field pending "|") id)) (let [_ (say "refused|pending")] 65)
+          :else (apply-answer head pending id "fixture answer" 7 1))))
+
+(defn- command [frame :string] :i64
+  (let [kind (string-substring frame 0 4)
+        input (string-substring frame 4 (string-length frame))
+        head (load-head) pending (load-pending)]
+    (cond (or (= head "!") (= pending "!")) (let [_ (say "refused|history-invalid")] 74)
+          (= kind "KRR1") (recovery head pending input)
+          (not (= kind "KRI1")) 65
+          (= input "open")
+            (if (sync? "/data") (say (str "opened|" (first-field head "\n") "|" (history-count (rest-fields head "\n"))
+                                          "|" (first-field pending "|")))
+              (let [_ (say "refused|head-storage")] 74))
+          :else
+          (let [verb (first-field input "|") fields (rest-fields input "|")]
+            (cond (= verb "prepare") (preparation head pending (first-field fields "|") (rest-fields fields "|"))
+                  (= verb "generate") (generate head pending fields)
+                  :else (say "refused|command"))))))
+
+(defn- step [] :i64
+  (let [input (typed-cap-call 41 :string :string "")]
+    (cond (= input "") -1
+          (< (string-length input) 4) 65
+          :else (command input))))
+
+(defn main [] :i64
+  (loop [status (arena-scope (step))]
+    (cond (= status 0) (recur (arena-scope (step)))
+          (< status 0) 0
+          :else status)))
+
+(defn self-test [] :i64
+  (let [history "41|6669787475726520616e73776572\n"]
+    (if (and (= (history-count history) 1) (= (history-count "41|zz\n") -1)
+             (= (prompt-for history "42") "user: A\nassistant: fixture answer\nuser: B")
+             (= (encode "A| B") "417c2042") (= (decode "09") "")
+             (turn-id? "00000000000000000000000000000001")
+             (not (turn-id? "00000000000000000000000000000000"))) 0 1)))
+
+;; Extracted only by the app-data test image. The product entry has no
+;; command for injecting a completion or bypassing wire 11.
+(defn store-test [] :i64
+  (let [input (typed-cap-call 38 :string :string "0")]
+    (if (= input "test-save")
+      (let [head (load-head) pending (load-pending) id (first-field pending "|")]
+        (if (and (not (= head "!")) (pending? pending) (not (= id (first-field head "\n"))))
+          (apply-answer head pending id "fixture answer" 7 1) 1))
+      (command (str "KRI1" input)))))

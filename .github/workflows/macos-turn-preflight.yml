@@ -22,17 +22,14 @@ jobs:
       - name: Fetch exact Itonami and Amu sources
         env:
           REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
           git init "$GITHUB_WORKSPACE"
-          if [ -n "$PR_NUMBER" ]; then
-            SOURCE_REF="refs/pull/$PR_NUMBER/head"
-          else
-            SOURCE_REF="$GITHUB_SHA"
-          fi
-          git fetch --depth=1 "https://github.com/$REPOSITORY.git" "$SOURCE_REF"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --depth=1 "https://github.com/$REPOSITORY.git" "$SOURCE_SHA"
           git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           amu="$RUNNER_TEMP/amu"
           git init "$amu"
           git -C "$amu" fetch --depth=1 https://github.com/kotoba-lang/amu.git 87ec570aff47a0a21b4876fcda4fa9d4e3b934fb

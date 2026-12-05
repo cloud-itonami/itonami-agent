@@ -1,0 +1,57 @@
+name: itonami public funds macOS native receipt
+
+on:
+  pull_request:
+    paths:
+      - bin/itonami-agent
+      - bin/build-macos-public-funds-fixture
+      - bin/run-public-funds-fixture
+      - kotoba/agent_cli/public_funds_receipt.kotoba
+      - itonami/profiles/awai-public-funds/**
+      - test/native/check_macos_public_funds_receipt.py
+      - test/native/public_funds_profile.sha256
+      - .github/workflows/macos-public-funds-receipt.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64-public-funds-receipt:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact source and signed Amu build inputs
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          git init "$GITHUB_WORKSPACE"
+          git fetch --depth=1 "https://github.com/$REPOSITORY.git" "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          amu=.agent-output/amu
+          mkdir -p "$amu"
+          git init "$amu"
+          git -C "$amu" sparse-checkout set --no-cone \
+            '/seed/bootstrap/aarch64-macos/amu-full-root.macho' \
+            '/seed/bootstrap/aarch64-macos/kotoba-packager-root.macho' \
+            '/seed/03-source-sha256.kotoba'
+          git -C "$amu" fetch --depth=1 --filter=blob:none https://github.com/kotoba-lang/amu.git 87ec570aff47a0a21b4876fcda4fa9d4e3b934fb
+          git -C "$amu" checkout --detach FETCH_HEAD
+      - name: Build and exercise the native ordinary entry
+        run: |
+          set -eu
+          bin/build-macos-public-funds-fixture .agent-output/amu "$PWD/.agent-output/fixture"
+          python3 -B test/native/check_macos_public_funds_receipt.py .agent-output/fixture .agent-output/evidence
+      - name: Retain fixed-head native build and bounded receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-arm64-public-funds-receipt
+          include-hidden-files: true
+          path: |
+            .agent-output/fixture/build-receipt.txt
+            .agent-output/fixture/public-funds-fixture/*.log
+            .agent-output/evidence/receipt.json

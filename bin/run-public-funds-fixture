@@ -1,0 +1,60 @@
+#!/bin/sh
+# Only packaged by the native development fixture builder. No production arm.
+set -eu
+export PATH=/usr/bin:/bin LC_ALL=C
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
+pkg="$here/../public-funds-fixture"
+root=${ITONAMI_DIR:-}
+
+refuse() {
+  printf 'itonami-agent: public-funds fixture: %s\n' "$2" >&2
+  exit "$1"
+}
+
+[ "${ITONAMI_PUBLIC_FUNDS_FIXTURE:-}" = 1 ] &&
+  [ "$(uname -sm)" = 'Darwin arm64' ] || refuse 78 'native fixture unavailable'
+[ -r "$pkg/profile.sha256" ] && [ -r "$pkg/guest.sha256" ] ||
+  refuse 78 'native fixture package unavailable'
+[ "$#" -eq 1 ] && [ "$1" = 'Summarize the synthetic public funds fixture.' ] ||
+  refuse 2 'input outside fixture scope'
+case "$root" in /*) ;; *) refuse 2 'absolute fixture store required' ;; esac
+[ -d "$root" ] && [ ! -L "$root" ] &&
+  [ "$(stat -f '%u:%Lp' "$root")" = "$(id -u):700" ] ||
+  refuse 2 'private fixture store required'
+profile="$root/profiles/awai-public-funds"
+[ -d "$profile" ] && [ ! -L "$root/profiles" ] && [ ! -L "$profile" ] ||
+  refuse 2 'pinned profile required'
+
+hash() {
+  digest=$(/usr/bin/env -i /usr/bin/shasum -a 256 < "$1") || return 1
+  printf '%s' "${digest%% *}"
+}
+
+[ "$(hash "$pkg/profile.sha256")" = 37f75d1a54789596054104ae53d11b12bed06b5b98b15a8e72013b5a841a8577 ] ||
+  refuse 78 'profile pin list mismatch'
+
+# Reject symlinked members and directories before reading any known file.
+while read -r expected relative; do
+  file="$profile/$relative"
+  parent=${file%/*}
+  while [ "$parent" != "$profile" ]; do
+    [ -d "$parent" ] && [ ! -L "$parent" ] || refuse 2 'profile bundle refused'
+    parent=${parent%/*}
+  done
+  [ -f "$file" ] && [ ! -L "$file" ] && [ "$(hash "$file")" = "$expected" ] ||
+    refuse 2 'profile bundle refused'
+done < "$pkg/profile.sha256"
+
+# Check bundle directory membership without opening any extra files.
+expected_members=$(awk '$2 ~ /^(data|fixtures|scripts)\// {print $2}' "$pkg/profile.sha256" | sort)
+actual_members=$(cd "$profile" && find data fixtures scripts ! -type d -print | sort)
+[ "$actual_members" = "$expected_members" ] || refuse 2 'profile bundle membership refused'
+
+guest="$pkg/guest.macho"
+[ -f "$guest" ] && [ ! -L "$guest" ] && [ "$(hash "$guest")" = "$(cat "$pkg/guest.sha256")" ] &&
+  /usr/bin/codesign --verify --strict "$guest" 2>/dev/null ||
+  refuse 78 'native fixture artifact mismatch'
+job=${ITONAMI_ON_DEMAND_JOB_ID:-}
+run=$(uuidgen | tr '[:upper:]' '[:lower:]')
+now=$(date +%s)
+exec /usr/bin/env -i "$guest" "$job" "$run" "$now" 3<"$root"
