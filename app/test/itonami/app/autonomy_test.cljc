@@ -63,7 +63,13 @@
   (is (= 0 (get-in snap ["bots" "profile:old" "measured"])))
   (is (true? (get-in snap ["bots" "profile:runner" "jobs" 0 "linearConfirmed"])))
   (is (= "2026-11-13T12:15:16Z" (get snap "observedAt")))
-  (is (:error (a/activity-from {"schema" "nope"}))))
+  (is (:error (a/activity-from {"schema" "nope"})))
+  (testing "malformed hourly entries are dropped instead of poisoning hourly-window"
+    (let [dirty (a/activity-from {"schema" "itonami.autonomy-snapshot.v1"
+                                  "bots" {}
+                                  "hourly" [[(* 10 h) 2] ["bad" 1] [nil 3] [(* 11 h)] [(* 12 h) 4]]})]
+      (is (= [[(* 10 h) 2] [(* 12 h) 4]] (:hourly dirty)))
+      (is (= [2 0 4] (map second (a/hourly-window dirty 3)))))))
 
 (deftest statuses
   (let [st (fn [n] (a/bot-status (first (filter #(= n (:name %)) (:bots org))) act issues now))]
