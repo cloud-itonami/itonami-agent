@@ -157,6 +157,10 @@
                                                    "completedAt" (:completed j)
                                                    "linearConfirmed" (true? (:linear j))}))}]))}))
 
+(defn- valid-hour-pair [p]
+  (when (and (sequential? p) (= 2 (count p)) (number? (first p)) (number? (second p)))
+    [(first p) (second p)]))
+
 (defn activity-from
   "Validate an `itonami.autonomy-snapshot.v1` value."
   [v]
@@ -164,7 +168,7 @@
            (sequential? (get v "hourly")))
     {:observed-at (get v "observedAt")
      :generated-at (get v "generatedAt")
-     :hourly (vec (get v "hourly"))
+     :hourly (vec (keep valid-hour-pair (get v "hourly")))
      :bots (into {} (for [[k b] (get v "bots") :when (bot-key k)]
                       [(bot-key k) {:runs (get b "runs" 0) :measured (get b "measured" 0)
                                     :last-at (get b "lastAt") :issues (vec (get b "issues"))
