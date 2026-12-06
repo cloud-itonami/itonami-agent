@@ -24,6 +24,7 @@
          :view :chat
          :drawer? false
          :reports []
+         :reports-loaded? false
          :agent-bots nil
          :bot nil
          :sessions {}
@@ -88,7 +89,10 @@
          vals
          (sort-by :name))))
 
-(defn- bot-name [id] (or (:name (first (filter #(= id (:id %)) (bots)))) (some-> id (subs 8))))
+(defn- bot-name [id]
+  (or (:name (first (filter #(= id (:id %)) (bots))))
+      (when (string? id)
+        (if (str/starts-with? id "profile:") (subs id 8) id))))
 
 (defn- initials [n]
   (let [parts (remove str/blank? (str/split (str n) #"[-_. ]+"))]
@@ -117,12 +121,23 @@
            (if (odd? i)
              (el :pre {} (el :code {} (str/replace b #"^[a-zA-Z0-9_-]*\n" "")))
              (for [para (remove str/blank? (str/split b #"\n{2,}"))]
-               (el :p {} (interpose (el :br {}) (map inline-code (str/split-lines para)))))))
+               (el :p {} (rest (mapcat (fn [line] [(el :br {}) (inline-code line)])
+                                       (str/split-lines para)))))))
          blocks))))
 
 ;; ------------------------------------------------------------ agent calls
 
-(declare render!)
+(declare render! sync-composer!)
+
+(defn- render-notice! []
+  (let [notice (:notice @state)]
+    (mount! "notice" (if notice (el :p {:class "notice" :role "status"} notice) (el :span {})))))
+
+(defn- flash-notice! [msg]
+  (js/setTimeout #(when (= msg (:notice @state))
+                    (swap! state assoc :notice nil)
+                    (render-notice!))
+                 5000))
 
 (defn- set-state! [f & args] (apply swap! state f args) (render!))
 
@@ -160,10 +175,12 @@
   (let [bot (:bot @state)]
     (agent-call (chat/plan :list-sessions {:bot bot}) chat/check-sessions
                 (fn [{:keys [sessions]}]
-                  (set-state! #(-> % (assoc-in [:sessions bot] sessions)
-                                   (assoc :notice (if (seq sessions)
-                                                    (str (count sessions) " sessions on the Agent")
-                                                    "No other sessions on the Agent yet."))))))))
+                  (let [new-titles (into {} (keep (fn [s] (when (:title s) [(:id s) (:title s)])) sessions))]
+                    (set-state! #(-> % (assoc-in [:sessions bot] sessions)
+                                     (update :titles merge new-titles)
+                                     (assoc :notice (if (seq sessions)
+                                                      (str (count sessions) " sessions on the Agent")
+                                                      "No other sessions on the Agent yet.")))))))))
 
 (defn load-history! []
   (let [{:keys [bot session]} @state]
@@ -179,11 +196,14 @@
         title (chat/session-title (.-value ($ "composer-input")))]
     (agent-call (chat/plan :create-session {:bot bot :session id :title title}) chat/check-sessions
                 (fn [{:keys [session]}]
-                  (set-state! (fn [s] (-> s
-                                          (update-in [:sessions bot] #(into [session] %))
-                                          (assoc :session (:id session) :transcript [] :view :chat
-                                                 :drawer? false :notice "New session created.")
-                                          (assoc-in [:titles (:id session)] (:title session)))))))))
+                  (set-state! (fn [s]
+                                (let [s (-> s
+                                            (update-in [:sessions bot] #(into [session] %))
+                                            (assoc-in [:titles (:id session)] (:title session)))]
+                                  (if (= bot (:bot s))
+                                    (assoc s :session (:id session) :transcript [] :view :chat
+                                           :drawer? false :notice "New session created.")
+                                    (assoc s :notice (str "New session created for " (bot-name bot) "."))))))))))
 
 (defn- send-request! [request text]
   (let [{:keys [bot session]} @state
@@ -198,22 +218,34 @@
               (.then (fn [r]
                        (let [outcome (.-outcome r)
                              checked (when (= "ok" outcome) (chat/check-reply p (js->clj (.-body r))))
-                             first-try? (not (contains? (:rechecks @state) request))]
+                             first-try? (not (contains? (:rechecks @state) request))
+                             same-context? (and (= bot (:bot @state)) (= session (:session @state)))]
                          (swap! state assoc :busy nil)
-                         (set-state! update :transcript chat/settle request
-                                     (cond
-                                       (and checked (not (:error checked))) checked
-                                       (and (= "denied" outcome) first-try?) {:drop true}
-                                       :else {:note (chat/outcome-message "send-message"
-                                                                          (if checked "unconfirmed" outcome)
-                                                                          (.-status r))}))
-                         (when (and (= "denied" outcome) first-try?)
-                           (set-state! assoc :notice (chat/outcome-message "send-message" "denied" nil))
-                           (set! (.-value ($ "composer-input")) text)))))
+                         (if-not same-context?
+                           (set-state! assoc :notice
+                                       (if (and checked (not (:error checked)))
+                                         (str "Reply saved on the Agent for " (bot-name bot) ".")
+                                         (chat/outcome-message "send-message"
+                                                               (if checked "unconfirmed" outcome)
+                                                               (.-status r))))
+                           (do
+                             (set-state! update :transcript chat/settle request
+                                         (cond
+                                           (and checked (not (:error checked))) checked
+                                           (and (= "denied" outcome) first-try?) {:drop true}
+                                           :else {:note (chat/outcome-message "send-message"
+                                                                              (if checked "unconfirmed" outcome)
+                                                                              (.-status r))}))
+                             (when (and (= "denied" outcome) first-try?)
+                               (set-state! assoc :notice (chat/outcome-message "send-message" "denied" nil))
+                               (set! (.-value ($ "composer-input")) text)
+                               (sync-composer!)))))))
               (.catch (fn [_]
                         (swap! state assoc :busy nil)
-                        (set-state! update :transcript chat/settle request
-                                    {:note (chat/outcome-message "send-message" "network" nil)}))))))))
+                        (if (and (= bot (:bot @state)) (= session (:session @state)))
+                          (set-state! update :transcript chat/settle request
+                                      {:note (chat/outcome-message "send-message" "network" nil)})
+                          (set-state! assoc :notice (chat/outcome-message "send-message" "network" nil))))))))))
 
 (defn send! []
   (let [input ($ "composer-input")
@@ -268,11 +300,15 @@
                        :on-click #(set-state! assoc :bot id :view :bot :drawer? false)} "ⓘ")))))
 
 (defn- bots-pane []
-  (el :div {:class "pane"}
-      (el :div {:class "pane-actions"}
-          (el :button {:class "btn" :type "button" :disabled (boolean (:busy @state))
-                       :on-click load-agent-bots!} "Load Agent bots"))
-      (el :ul {:class "list" :aria-label "Bots"} (map bot-row (bots)))))
+  (let [bs (bots)]
+    (el :div {:class "pane"}
+        (el :div {:class "pane-actions"}
+            (el :button {:class "btn" :type "button" :disabled (boolean (:busy @state))
+                         :on-click load-agent-bots!} "Load Agent bots"))
+        (cond
+          (seq bs) (el :ul {:class "list" :aria-label "Bots"} (map bot-row bs))
+          (not (:reports-loaded? @state)) (el :p {:class "muted"} "Loading bundled bots…")
+          :else (el :p {:class "muted"} "No bundled bots available.")))))
 
 (defn- session-row [{:keys [id title updated count]}]
   (let [selected? (= id (:session @state))]
@@ -307,7 +343,9 @@
     (let [d (- (now-ms) ms) h (quot d autonomy/hour)]
       (cond (< d 0) "just now" (< h 1) "<1 h ago" (< h 48) (str h " h ago") :else (str (quot h 24) " days ago")))))
 
-(defn- iso-min [ms] (when ms (subs (.toISOString (js/Date. ms)) 0 16)))
+(defn- iso-min [ms]
+  (when (and (number? ms) (js/isFinite ms))
+    (subs (.toISOString (js/Date. ms)) 0 16)))
 
 (def state-labels {:active "Active" :stale "Stale" :scheduled "Scheduled" :held "Held" :unknown "Unknown"})
 
@@ -320,16 +358,17 @@
                                   :activity (autonomy/activity-from v) {:error "unrecognized file"})]
                  (if (:error parsed)
                    (set-state! assoc :notice (str (.-name file) ": " (:error parsed)))
-                   (do (set-state! #(-> % (assoc k parsed :view :autonomy)
-                                        (assoc-in [:sources k] (.-name file))
-                                        (assoc :notice (str "Imported " (name k) " from " (.-name file)))))
-                       (let [shown (:notice @state)]
-                         (js/setTimeout #(when (= shown (:notice @state)) (set-state! assoc :notice nil)) 5000)))))))))
+                   (let [shown (str "Imported " (name k) " from " (.-name file))]
+                     (set-state! #(-> % (assoc k parsed :view :autonomy :notice shown)
+                                      (assoc-in [:sources k] (.-name file))))
+                     (flash-notice! shown))))))
+      (.catch (fn [_] (set-state! assoc :notice (str (.-name file) ": could not read file."))))))
 
 (defn- import-button []
-  (let [input (el :input {:type "file" :multiple true :accept "application/json,.json" :class "visually-hidden"
-                          :id "autonomy-file"})]
-    (.addEventListener input "change" (fn [_] (doseq [f (array-seq (.-files input))] (read-file! f))))
+  (let [input (el :input {:type "file" :multiple true :accept "application/json,.json" :class "visually-hidden"})]
+    (.addEventListener input "change" (fn [_]
+                                        (doseq [f (array-seq (.-files input))] (read-file! f))
+                                        (set! (.-value input) "")))
     (el :label {:class "btn primary file-btn"} "Import files…" input)))
 
 (defn- state-dots [states]
@@ -340,14 +379,16 @@
 (defn- circle-list []
   (let [{:keys [org board activity org-q circle]} @state
         rows (autonomy/circle-rows org activity (:issues board) (now-ms) org-q)]
-    (el :ul {:class "list" :aria-label "Circles"}
-        (for [c (take 200 rows)]
-          (el :li {:class (str "row" (when (= circle (:id c)) " selected"))}
-              (el :button {:class "row-main" :type "button"
-                           :on-click #(set-state! assoc :circle (:id c) :view :autonomy :drawer? false)}
-                  (el :span {:class "row-text"}
-                      (el :span {:class "row-title"} (:name c))
-                      (el :span {:class "row-sub"} (str (:bots c) " bots ") (state-dots (:states c))))))))))
+    (if (empty? rows)
+      (el :p {:class "muted"} "No matching circles.")
+      (el :ul {:class "list" :aria-label "Circles"}
+          (for [c (take 200 rows) :let [selected? (= circle (:id c))]]
+            (el :li {:class (str "row" (when selected? " selected"))}
+                (el :button {:class "row-main" :type "button" :aria-current (when selected? "true")
+                             :on-click #(set-state! assoc :circle (:id c) :view :autonomy :drawer? false)}
+                    (el :span {:class "row-text"}
+                        (el :span {:class "row-title"} (:name c))
+                        (el :span {:class "row-sub"} (str (:bots c) " bots ") (state-dots (:states c)))))))))))
 
 (defn- org-pane []
   (let [{:keys [org sources]} @state
@@ -440,11 +481,14 @@
             (el :h2 {} (if c (:name c) "Fleet autonomy"))
             (when (:purpose c) (el :p {:class "muted"} (:purpose c)))
             (when-let [o (:observed-at activity)]
-              (let [t (.parse js/Date o)]
-                (el :p {:class (str "banner " (if (> (- now t) autonomy/stale-after) "warn" "ok"))}
-                    (if (> (- now t) autonomy/stale-after)
-                      (str "Last observation " (subs o 0 16) "Z (" (ago t) "). Nothing newer has been recorded, so no bot is shown as active now.")
-                      (str "Observed " (subs o 0 16) "Z (" (ago t) ").")))))
+              (when (string? o)
+                (let [t (.parse js/Date o)
+                      label (subs o 0 (min 16 (count o)))]
+                  (when-not (js/isNaN t)
+                    (el :p {:class (str "banner " (if (> (- now t) autonomy/stale-after) "warn" "ok"))}
+                        (if (> (- now t) autonomy/stale-after)
+                          (str "Last observation " label "Z (" (ago t) "). Nothing newer has been recorded, so no bot is shown as active now.")
+                          (str "Observed " label "Z (" (ago t) ").")))))))
             (when sm
               (el :div {:class "tiles"}
                   (tile "Registered" (:registered sm) nil)
@@ -476,15 +520,17 @@
                      parsed (if (worktrees/kind-of v) (worktrees/worktrees-from v) {:error "not an itonami.worktrees-snapshot.v1 file"})]
                  (if (:error parsed)
                    (set-state! assoc :notice (str (.-name file) ": " (:error parsed)))
-                   (do (set-state! #(-> % (assoc :wt parsed :wt-source (.-name file) :wt-selected nil :wt-q "" :view :worktree)
-                                        (assoc :notice (str "Imported " (count (:worktrees parsed)) " worktrees from " (.-name file)
-                                                              " (observed " (:observed-at parsed) ")"))))
-                       (let [shown (:notice @state)]
-                         (js/setTimeout #(when (= shown (:notice @state)) (set-state! assoc :notice nil)) 5000)))))))))
+                   (let [shown (str "Imported " (count (:worktrees parsed)) " worktrees from " (.-name file)
+                                    " (observed " (or (:observed-at parsed) "—") ")")]
+                     (set-state! assoc :wt parsed :wt-source (.-name file) :wt-selected nil :wt-q "" :view :worktree :notice shown)
+                     (flash-notice! shown))))))
+      (.catch (fn [_] (set-state! assoc :notice (str (.-name file) ": could not read file."))))))
 
 (defn- worktrees-import-button []
   (let [input (el :input {:type "file" :multiple true :accept "application/json,.json" :class "visually-hidden"})]
-    (.addEventListener input "change" (fn [_] (doseq [f (array-seq (.-files input))] (read-wt-file! f))))
+    (.addEventListener input "change" (fn [_]
+                                        (doseq [f (array-seq (.-files input))] (read-wt-file! f))
+                                        (set! (.-value input) "")))
     (el :label {:class "btn primary file-btn"} "Import snapshot…" input)))
 
 (defn- wt-refresh! []
@@ -509,7 +555,9 @@
 
 (defn- wt-list []
   (let [rows (worktrees/filter-by (:worktrees (:wt @state)) (:wt-q @state))]
-    (el :ul {:class "list" :aria-label "Worktrees"} (map wt-row rows))))
+    (if (empty? rows)
+      (el :p {:class "muted"} "No matching worktrees.")
+      (el :ul {:class "list" :aria-label "Worktrees"} (map wt-row rows)))))
 
 (defn- worktrees-pane []
   (let [wt (:wt @state)
@@ -586,16 +634,18 @@
                      parsed (if (items/kind-of v) (items/items-from v) {:error "not an itonami.items.v1 file"})]
                  (if (:error parsed)
                    (set-state! assoc :notice (str (.-name file) ": " (:error parsed)))
-                   (do (set-state! #(-> % (assoc :items parsed :items-source (.-name file) :item-selected nil :items-q "" :items-status :all :view :item)))
-                                  (let [shown (str "Imported " (count (:items parsed)) " items from " (.-name file)
-                                                   (when (pos? (:dropped parsed)) (str " (" (:dropped parsed) " dropped)")))]
-                                    (set-state! assoc :notice shown))))
-                       (let [shown (:notice @state)]
-                         (js/setTimeout #(when (= shown (:notice @state)) (set-state! assoc :notice nil)) 5000)))))))
+                   (let [shown (str "Imported " (count (:items parsed)) " items from " (.-name file)
+                                    (when (pos? (:dropped parsed)) (str " (" (:dropped parsed) " dropped)")))]
+                     (set-state! assoc :items parsed :items-source (.-name file) :item-selected nil
+                                 :items-q "" :items-status :all :view :item :notice shown)
+                     (flash-notice! shown))))))
+      (.catch (fn [_] (set-state! assoc :notice (str (.-name file) ": could not read file."))))))
 
 (defn- items-import-button []
   (let [input (el :input {:type "file" :multiple true :accept "application/json,.json" :class "visually-hidden"})]
-    (.addEventListener input "change" (fn [_] (doseq [f (array-seq (.-files input))] (read-items-file! f))))
+    (.addEventListener input "change" (fn [_]
+                                        (doseq [f (array-seq (.-files input))] (read-items-file! f))
+                                        (set! (.-value input) "")))
     (el :label {:class "btn primary file-btn"} "Import items…" input)))
 
 (defn- items-refresh! []
@@ -620,7 +670,9 @@
 
 (defn- items-list []
   (let [rows (items/filter-by (:items (:items @state)) (:items-status @state) (:items-q @state))]
-    (el :ul {:class "list" :aria-label "Items"} (map item-row rows))))
+    (if (empty? rows)
+      (el :p {:class "muted"} "No matching items.")
+      (el :ul {:class "list" :aria-label "Items"} (map item-row rows)))))
 
 (defn- items-pane []
   (let [parsed (:items @state)
@@ -703,19 +755,49 @@
 
 ;; ------------------------------------------------------------ sidebar
 
+(def ^:private tab-order [:sessions :bots :org :worktrees :items])
+
+(defn- activate-tab! [k focus?]
+  (set-state! assoc :tab k)
+  (when focus?
+    (when-let [btn (.querySelector js/document (str ".tab[data-tab=\"" (name k) "\"]"))]
+      (.focus btn))))
+
 (defn- sidebar []
   (let [tab (:tab @state)
-        tab-btn (fn [k label] (el :button {:class (str "tab" (when (= tab k) " active")) :type "button"
-                                           :role "tab" :aria-selected (str (= tab k))
-                                           :on-click #(set-state! assoc :tab k)} label))]
+        on-tab-key (fn [k e]
+                     (let [idx (.indexOf (to-array tab-order) k)
+                           n (count tab-order)
+                           next-k (case (.-key e)
+                                    "ArrowRight" (nth tab-order (mod (inc idx) n))
+                                    "ArrowLeft" (nth tab-order (mod (dec idx) n))
+                                    "Home" (first tab-order)
+                                    "End" (last tab-order)
+                                    nil)]
+                       (when next-k
+                         (.preventDefault e)
+                         (activate-tab! next-k true))))
+        tab-btn (fn [k label]
+                  (let [selected? (= tab k)
+                        btn (el :button {:class (str "tab" (when selected? " active")) :type "button"
+                                         :role "tab" :aria-selected (str selected?)
+                                         :tabindex (if selected? "0" "-1")
+                                         :data-tab (name k)
+                                         :on-click #(activate-tab! k true)} label)]
+                    (.addEventListener btn "keydown" #(on-tab-key k %))
+                    btn))]
     (el :div {:class "sidebar-inner"}
-        (el :div {:class "tabs" :role "tablist"} (tab-btn :sessions "Sessions") (tab-btn :bots "Bots") (tab-btn :org "Org") (tab-btn :worktrees "Worktrees") (tab-btn :items "Items"))
-        (case tab :bots (bots-pane) :org (org-pane) :worktrees (worktrees-pane) :items (items-pane) (sessions-pane)))))
+        (el :div {:class "tabs" :role "tablist" :aria-label "Workspace sections"}
+            (tab-btn :sessions "Sessions") (tab-btn :bots "Bots") (tab-btn :org "Org")
+            (tab-btn :worktrees "Worktrees") (tab-btn :items "Items"))
+        (el :div {:role "tabpanel" :aria-label (str (name tab) " panel")}
+            (case tab :bots (bots-pane) :org (org-pane) :worktrees (worktrees-pane) :items (items-pane) (sessions-pane))))))
 
 (defn- message-node [{:keys [role text state note request]}]
   (case [role state]
-    [:assistant :pending] (el :div {:class "msg assistant pending" :aria-live "polite"}
-                              (el :span {:class "dots" :aria-label "Waiting for the Agent"} "•••"))
+    [:assistant :pending] (el :div {:class "msg assistant pending" :role "status" :aria-live "polite"}
+                              (el :span {:class "dots" :aria-hidden "true"} "•••")
+                              (el :span {:class "visually-hidden"} "Waiting for the Agent"))
     [:assistant :unconfirmed] (el :div {:class "msg assistant unconfirmed"}
                                   (el :p {} note)
                                   (el :button {:class "btn" :type "button" :disabled (boolean (:busy @state))
@@ -756,34 +838,38 @@
 (defn- bot-view []
   (let [b (first (filter #(= (:bot @state) (:id %)) (bots)))
         r (:report b)]
-    (el :div {:class "detail"}
-        (el :div {:class "detail-head"}
-            (avatar (:id b) (:name b))
-            (el :div {}
-                (el :h2 {} (:name b))
-                (el :div {:class "badges"}
-                    (when r (badge (if (= "itonami" (:runtime r)) "itonami" "hermes") (:runtime r)))
-                    (when r (badge (if (:usable? r) "ok" "refused") (if (:usable? r) "usable" "invalid")))
-                    (when (:agent? b) (badge "itonami" "on Agent")))))
-        (el :div {:class "pane-actions"}
-            (el :button {:class "btn primary" :type "button" :on-click #(select-bot! (:id b))} "Open Bot Chat"))
-        (el :h3 {} "Routines")
-        (el :p {:class "muted"} "Dry-run on this device by the Otehon core. Nothing runs and nothing is sent.")
-        (if (seq (:jobs r)) (el :ul {:class "routines"} (map job-row (:jobs r))) (el :p {:class "muted"} "No routines."))
-        (el :h3 {} "Profile check")
-        (if (seq (:problems r)) (el :ul {:class "problems"} (map problem-row (:problems r))) (el :p {:class "muted"} "No problems.")))))
+    (if-not b
+      (el :div {:class "detail"}
+          (el :h2 {} "Bot")
+          (el :p {:class "muted"} "Pick a bot in the Bots tab."))
+      (el :div {:class "detail"}
+          (el :div {:class "detail-head"}
+              (avatar (:id b) (:name b))
+              (el :div {}
+                  (el :h2 {} (:name b))
+                  (el :div {:class "badges"}
+                      (when r (badge (if (= "itonami" (:runtime r)) "itonami" "hermes") (:runtime r)))
+                      (when r (badge (if (:usable? r) "ok" "refused") (if (:usable? r) "usable" "invalid")))
+                      (when (:agent? b) (badge "itonami" "on Agent")))))
+          (el :div {:class "pane-actions"}
+              (el :button {:class "btn primary" :type "button" :on-click #(select-bot! (:id b))} "Open Bot Chat"))
+          (el :h3 {} "Routines")
+          (el :p {:class "muted"} "Dry-run on this device by the Otehon core. Nothing runs and nothing is sent.")
+          (if (seq (:jobs r)) (el :ul {:class "routines"} (map job-row (:jobs r))) (el :p {:class "muted"} "No routines."))
+          (el :h3 {} "Profile check")
+          (if (seq (:problems r)) (el :ul {:class "problems"} (map problem-row (:problems r))) (el :p {:class "muted"} "No problems."))))))
 
 (defn- topbar []
   (let [{:keys [bot session titles busy]} @state]
     (el :div {:class "topbar-inner"}
-        (el :button {:class "icon-btn menu" :type "button" :aria-label "Sessions and bots"
+        (el :button {:id "menu-btn" :class "icon-btn menu" :type "button" :aria-label "Sessions and bots"
                      :aria-expanded (str (:drawer? @state))
                      :on-click #(set-state! update :drawer? not)} "☰")
         (el :div {:class "title"}
             (el :strong {} (case (:view @state) :autonomy "Autonomy" :worktree "Worktree" :item "Item" :bot "Bot" (if bot (bot-name bot) "Itonami")))
             (when (and bot (not (contains? #{:bot :autonomy :worktree :item} (:view @state)))) (el :span {:class "muted"}
                           (if (= session "default") "Bot Chat" (get titles session "Session")))))
-        (when busy (el :span {:class "chip"} "Waiting for approval or the Agent…")))))
+        (when busy (el :span {:class "chip" :role "status"} "Waiting for approval or the Agent…")))))
 
 (defn- statusbar []
   (let [client (.-itonamiAgent js/globalThis)]
@@ -792,8 +878,16 @@
         (el :span {} (str "Agent " (if client (.-origin client) "unavailable")))
         (el :span {} "Each request asks first · no automatic retry"))))
 
+(defn- sync-composer! []
+  (let [{:keys [busy bot]} @state
+        input ($ "composer-input")
+        send-btn ($ "composer-send")]
+    (when send-btn
+      (set! (.-disabled send-btn)
+            (boolean (or busy (nil? bot) (and input (str/blank? (.-value input)))))))))
+
 (defn render! []
-  (let [{:keys [view drawer? notice busy bot]} @state]
+  (let [{:keys [view drawer? bot]} @state]
     (.toggle (.-classList (.-body js/document)) "drawer-open" (boolean drawer?))
     (mount! "topbar" (topbar))
     (mount! "sidebar" (sidebar))
@@ -802,14 +896,21 @@
                             (= view :item) (item-view)
                             (and (= view :bot) bot) (bot-view)
                             :else (chat-view)))
-    (mount! "notice" (if notice (el :p {:class "notice" :role "status"} notice) (el :span {})))
+    (render-notice!)
     (mount! "statusbar" (statusbar))
-    (set! (.-disabled ($ "composer-send")) (boolean (or busy (nil? bot))))
+    (sync-composer!)
     (set! (.-hidden ($ "composer")) (contains? #{:bot :autonomy :worktree :item} view))
-    (when-let [log (.querySelector js/document ".transcript")]
-      (set! (.-scrollTop log) (.-scrollHeight log)))))
+    (when (.querySelector js/document ".transcript")
+      (when-let [content ($ "content")]
+        (set! (.-scrollTop content) (.-scrollHeight content))))))
 
 ;; ------------------------------------------------------------ composer
+
+(defn- composing?
+  "True while an IME (e.g. Japanese) is composing. keyCode 229 covers Safari /
+  macOS WKWebView where compositionend precedes Enter keydown."
+  [e]
+  (or (.-isComposing e) (= 229 (.-keyCode e))))
 
 (defn- recall! [input dir]
   (let [{:keys [sent recall]} @state
@@ -817,28 +918,41 @@
     (when (pos? n)
       (let [i (case dir :up (max 0 (dec (or recall n))) :down (min n (inc (or recall n))))]
         (swap! state assoc :recall i)
-        (set! (.-value input) (if (< i n) (nth sent i) ""))))))
+        (set! (.-value input) (if (< i n) (nth sent i) ""))
+        (sync-composer!)))))
 
 (defn- wire-composer! []
   (let [input ($ "composer-input")]
     (.addEventListener ($ "composer") "submit" (fn [e] (.preventDefault e) (send!)))
+    (.addEventListener input "input"
+                       (fn [_]
+                         (when (:recall @state) (swap! state assoc :recall nil))
+                         (sync-composer!)))
     (.addEventListener input "keydown"
                        (fn [e]
-                         (cond
-                           (and (= "Enter" (.-key e)) (not (.-shiftKey e)) (not (.-isComposing e)))
-                           (do (.preventDefault e) (send!))
-                           (and (= "ArrowUp" (.-key e)) (or (str/blank? (.-value input)) (:recall @state)))
-                           (do (.preventDefault e) (recall! input :up))
-                           (and (= "ArrowDown" (.-key e)) (:recall @state))
-                           (do (.preventDefault e) (recall! input :down)))))
-    (.addEventListener ($ "scrim") "click" #(set-state! assoc :drawer? false))))
+                         (when-not (composing? e)
+                           (cond
+                             (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
+                             (do (.preventDefault e) (send!))
+                             (and (= "ArrowUp" (.-key e)) (or (str/blank? (.-value input)) (:recall @state)))
+                             (do (.preventDefault e) (recall! input :up))
+                             (and (= "ArrowDown" (.-key e)) (:recall @state))
+                             (do (.preventDefault e) (recall! input :down))))))
+    (.addEventListener ($ "scrim") "click" #(set-state! assoc :drawer? false))
+    (.addEventListener js/document "keydown"
+                       (fn [e]
+                         (when (and (= "Escape" (.-key e)) (:drawer? @state))
+                           (.preventDefault e)
+                           (set-state! assoc :drawer? false)
+                           (when-let [btn ($ "menu-btn")] (.focus btn)))))))
 
 (defn ^:export start []
   (wire-composer!)
   (render!)
   (-> (js/fetch "profiles.json")
       (.then (fn [res] (if (.-ok res) (.json res) (throw (js/Error. (str "profiles.json " (.-status res)))))))
-      (.then (fn [data] (set-state! assoc :reports (core/reports (js->clj data) readers))))
-      (.catch (fn [e] (set-state! assoc :notice (str "Could not load the bundled profiles: " (.-message e)))))))
+      (.then (fn [data] (set-state! assoc :reports (core/reports (js->clj data) readers) :reports-loaded? true)))
+      (.catch (fn [e] (set-state! assoc :reports-loaded? true
+                                  :notice (str "Could not load the bundled profiles: " (.-message e)))))))
 
 (.addEventListener js/document "DOMContentLoaded" start)
