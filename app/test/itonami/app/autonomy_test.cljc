@@ -109,3 +109,21 @@
   (let [w (a/hourly-window act 4)]
     (is (= 4 (count w)))
     (is (= [0 0 1 1] (map second (a/hourly-window act 4))) "zero-filled, ending at the newest receipt hour")))
+
+(deftest toc-buffer-urgency-and-congestion-next-take
+  (testing "red > yellow > green buffer color wins among same take-rank"
+    (let [xs [{:id "AWAI-10" :state-type "unstarted" :priority 1 :buffer-color "green"}
+              {:id "AWAI-11" :state-type "unstarted" :priority 3 :buffer-color "yellow"}
+              {:id "AWAI-12" :state-type "unstarted" :priority 4 :buffer-color "red"}]]
+      (is (= "AWAI-12" (:id (a/next-take xs))))))
+  (testing "Dandori take/resume still beats unstarted red items"
+    (let [xs [{:id "AWAI-12" :state-type "unstarted" :priority 1 :buffer-color "red"}
+              {:id "AWAI-13" :state-type "started" :priority 3 :buffer-color "green"}]]
+      (is (= "AWAI-13" (:id (a/next-take xs))))))
+  (testing "higher buffer-urgency and lower constraint-congestion break ties deterministically"
+    (let [by-urgency [{:id "AWAI-20" :state-type "unstarted" :priority 2 :buffer-color "yellow" :buffer-urgency 0.4}
+                      {:id "AWAI-21" :state-type "unstarted" :priority 2 :buffer-color "yellow" :buffer-urgency 0.9}]
+          by-congestion [{:id "AWAI-30" :state-type "unstarted" :priority 2 :buffer-color "green" :constraint-congestion 5}
+                         {:id "AWAI-31" :state-type "unstarted" :priority 2 :buffer-color "green" :constraint-congestion 1}]]
+      (is (= "AWAI-21" (:id (a/next-take by-urgency))))
+      (is (= "AWAI-31" (:id (a/next-take by-congestion)))))))

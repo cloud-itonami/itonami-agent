@@ -231,10 +231,12 @@
                      end-ms (parse-instant-ms (get files (str p ".end")))
                      rc (parse-rc (get files (str p ".rc")))
                      finished? (some? end-ms)
-                     slot (if finished? end-ms start-ms)]
+                     slot (if finished? end-ms start-ms)
+                     duration-ms (when (and start-ms end-ms (>= end-ms start-ms))
+                                   (- end-ms start-ms))]
                  (when (some? slot)
                    {:n n :reviewer? (not= 1 n)
-                    :start-ms start-ms :end-ms end-ms :rc rc
+                    :start-ms start-ms :end-ms end-ms :duration-ms duration-ms :rc rc
                     :finished? finished? :slot slot
                     :status (if finished?
                               (cond (= 0 rc) "measured"
@@ -243,6 +245,59 @@
                               "running")
                     :usage (run-usage parse-json (get files (str p ".jsonl")))})))
              (run-numbers files))))
+
+(defn- safe-flow-efficiency [touch-ms wait-ms]
+  (let [total (+ (or touch-ms 0) (or wait-ms 0))]
+    (when (pos? total)
+      (/ (double (or touch-ms 0)) (double total)))))
+
+(defn- run-duration-entry [r]
+  (cond-> {"run" (:n r)
+           "role" (if (:reviewer? r) "review" "implement")
+           "startMs" (:start-ms r)
+           "endMs" (:end-ms r)
+           "durationMs" (:duration-ms r)
+           "status" (:status r)}
+    (:issue r) (assoc "issue" (:issue r))))
+
+(defn- task-flow-metrics [{:keys [issue runs verdict]}]
+  (let [ordered (vec (sort-by :n runs))
+        touch-ms (reduce + 0 (keep :duration-ms ordered))
+        inter-waits (vec (keep (fn [[r1 r2]]
+                                 (when (and (:end-ms r1) (:start-ms r2))
+                                   (max 0 (- (:start-ms r2) (:end-ms r1)))))
+                               (partition 2 1 ordered)))
+        run1 (first (filter #(= 1 (:n %)) ordered))
+        run2 (first (filter #(= 2 (:n %)) ordered))
+        review-queue-wait-ms (when (and (:end-ms run1) (:start-ms run2))
+                               (max 0 (- (:start-ms run2) (:end-ms run1))))
+        wait-ms (reduce + 0 inter-waits)
+        failed-runs (count (filter #(= "failed" (:status %)) ordered))
+        extra-review-runs (max 0 (dec (count (filter :reviewer? ordered))))
+        rejected? (= "reject" (when verdict (get verdict "decision")))
+        rework-count (+ failed-runs extra-review-runs (if (and rejected? (zero? extra-review-runs)) 1 0))]
+    {"issue" issue
+     "touchMs" touch-ms
+     "waitMs" wait-ms
+     "reviewQueueWaitMs" review-queue-wait-ms
+     "reworkCount" rework-count
+     "reworkRate" (when (seq ordered) (/ (double rework-count) (double (count ordered))))
+     "flowEfficiency" (safe-flow-efficiency touch-ms wait-ms)
+     "runDurations" (mapv #(run-duration-entry (assoc % :issue issue)) ordered)}))
+
+(defn- aggregate-flow-metrics [bot-runs task-flows]
+  (let [touch-ms (reduce + 0 (keep :duration-ms bot-runs))
+        review-waits (keep #(get % "reviewQueueWaitMs") task-flows)
+        wait-ms (reduce + 0 (map #(get % "waitMs" 0) task-flows))
+        review-queue-wait-ms (when (seq review-waits) (reduce + 0 review-waits))
+        rework-count (reduce + 0 (map #(get % "reworkCount" 0) task-flows))
+        task-count (count task-flows)]
+    {"touchMs" touch-ms
+     "waitMs" wait-ms
+     "reviewQueueWaitMs" review-queue-wait-ms
+     "reworkCount" rework-count
+     "reworkRate" (when (pos? task-count) (/ (double rework-count) (double task-count)))
+     "flowEfficiency" (safe-flow-efficiency touch-ms wait-ms)}))
 
 ;; ------------------------------------------------------------ build
 
@@ -294,30 +349,48 @@
                     "linearConfirmed" (boolean (:merged-commit deliver))}))
         impl-runs (vec (for [g good r (:runs g) :when (not (:reviewer? r))] (assoc r :issue (:issue g))))
         rev-runs (vec (for [g good r (:runs g) :when (:reviewer? r)] (assoc r :issue (:issue g))))
-        per-bot (fn [runs]
+        per-bot (fn [runs task-flows]
                   {"runs" (count runs)
                    "measured" (count (filter #(= "measured" (:status %)) runs))
                    "lastAt" (when (seq runs) (apply max (map :slot runs)))
                    "issues" (vec (sort (distinct (map :issue runs))))
                    "inProgressAt" (let [ip (keep #(when (and (not (:finished? %)) (:start-ms %)) (:start-ms %)) runs)]
                                     (when (seq ip) (apply max ip)))
-                   "usage" (reduce merge-usage nil (keep :usage runs))})
+                   "usage" (reduce merge-usage nil (keep :usage runs))
+                   "runDurations" (mapv run-duration-entry (sort-by (juxt :issue :n) runs))
+                   "flowMetrics" (aggregate-flow-metrics runs task-flows)})
+        task-flows-by-issue (into (sorted-map) (map (fn [g] [(:issue g) (task-flow-metrics g)]) good))
+        all-task-flows (vec (vals task-flows-by-issue))
+        fleet-flow (assoc (aggregate-flow-metrics (concat impl-runs rev-runs) all-task-flows)
+                          "tasks" task-flows-by-issue)
         catalog
         {"schema" "awai.bot-fleet.v1"
          "organization"
          {"circles" (into [{"id" "fleet" "name" "Fleet" "parent-id" nil}]
                           (map (fn [c] {"id" (:id c) "name" (:name c) "parent-id" "fleet"}) circles))
+          "flowMetrics" (dissoc fleet-flow "tasks")
           "bots" (vec (concat
-                        (for [c circles]
+                        (for [c circles
+                              :let [rs (vec (for [g good :when (= (:circle g) c)
+                                                  r (:runs g) :when (not (:reviewer? r))]
+                                              (assoc r :issue (:issue g))))
+                                    ts (filter #(= (:circle %) c) good)
+                                    tfs (mapv #(get task-flows-by-issue (:issue %)) ts)]]
                           {"id" (bot-id c) "name" (bot-name c)
                            "purpose" (str "Developer-bot implementer (Muse) for " (:name c))
                            "circle-ids" [(:id c)]
-                           "schedule" {"state" "no-source-cron" "jobs" []}})
+                           "schedule" {"state" "no-source-cron" "jobs" []}
+                           "flowMetrics" (assoc (aggregate-flow-metrics rs tfs)
+                                                "runDurations" (mapv run-duration-entry (sort-by (juxt :issue :n) rs)))})
                         (when (seq circles)
-                          [{"id" "profile:shinsa" "name" "shinsa"
-                            "purpose" "Single reviewer (shinsa profile) for developer-bot changes"
-                            "circle-ids" (vec (map :id circles))
-                            "schedule" {"state" "no-source-cron" "jobs" []}}])))}}
+                          (let [rev-ts (filter #(seq (filter :reviewer? (:runs %))) good)
+                                rev-tfs (mapv #(get task-flows-by-issue (:issue %)) rev-ts)]
+                            [{"id" "profile:shinsa" "name" "shinsa"
+                              "purpose" "Single reviewer (shinsa profile) for developer-bot changes"
+                              "circle-ids" (vec (map :id circles))
+                              "schedule" {"state" "no-source-cron" "jobs" []}
+                              "flowMetrics" (assoc (aggregate-flow-metrics rev-runs rev-tfs)
+                                                   "runDurations" (mapv run-duration-entry (sort-by (juxt :issue :n) rev-runs)))}]))))}}
         shinsa? (seq (filter :reviewer? (mapcat :runs good)))
         snapshot-bots
         (into (sorted-map)
@@ -326,14 +399,16 @@
                      :let [rs (vec (for [g good :when (= (:circle g) c)
                                           r (:runs g) :when (not (:reviewer? r))]
                                       (assoc r :issue (:issue g))))
-                           ts (filter #(= (:circle %) c) good)]]
-                 [(bot-id c) (merge (per-bot rs)
+                           ts (filter #(= (:circle %) c) good)
+                           tfs (mapv #(get task-flows-by-issue (:issue %)) ts)]]
+                 [(bot-id c) (merge (per-bot rs tfs)
                                     {"jobs" (mapv job-of ts)
                                      "deliveries" (mapv delivery-of ts)})])
                (when shinsa?
-                 (let [ts (filter #(seq (filter :reviewer? (:runs %))) good)]
+                 (let [ts (filter #(seq (filter :reviewer? (:runs %))) good)
+                       tfs (mapv #(get task-flows-by-issue (:issue %)) ts)]
                    [["profile:shinsa"
-                     (merge (per-bot rev-runs)
+                     (merge (per-bot rev-runs tfs)
                             {"jobs" (mapv job-of ts)
                              "deliveries" (mapv delivery-of ts)})]]))))
         slots (map :slot (concat impl-runs rev-runs))
@@ -351,5 +426,6 @@
                 "unreadReceipts" (reduce + 0 (map :unplaced good))
                 "unreadTasks" unread-tasks
                 "hourly" hourly
+                "flowMetrics" fleet-flow
                 "bots" snapshot-bots}
      :problems problems}))

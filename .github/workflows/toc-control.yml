@@ -1,0 +1,55 @@
+name: Itonami TOC work control OSDK
+
+on:
+  pull_request:
+    paths:
+      - "management/toc-control/**"
+      - ".github/workflows/toc-control.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-toc-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact Itonami head and pinned Yataverse
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          git init "$GITHUB_WORKSPACE"
+          git fetch --depth=1 "https://github.com/$REPOSITORY.git" "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          yataverse="$RUNNER_TEMP/yataverse"
+          revision=d84836bd5c2b37fa8287c6c8feb802a91cc08b9e
+          git init "$yataverse"
+          git -C "$yataverse" fetch --depth=1 https://github.com/network-awai/app-itonami-yataverse.git "$revision"
+          git -C "$yataverse" checkout --detach FETCH_HEAD
+          test "$(git -C "$yataverse" rev-parse HEAD)" = "$revision"
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b9a19a8cae5388b55320
+        with:
+          version: 10.17.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.20.0
+      - name: Generate SDK and exercise the isolated TOC Work Control Foundry API
+        working-directory: management/toc-control
+        env:
+          YATAVERSE_TEST_CHECKOUT: ${{ runner.temp }}/yataverse
+          ITONAMI_TOC_TEST_OUTPUT: ${{ runner.temp }}/toc-control-evidence
+        run: |
+          pnpm --dir "$YATAVERSE_TEST_CHECKOUT" install --frozen-lockfile --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm generate
+          pnpm check
+          pnpm test
+      - name: Retain the redacted integration evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: itonami-toc-control
+          path: ${{ runner.temp }}/toc-control-evidence/*/evidence.json
+          if-no-files-found: error

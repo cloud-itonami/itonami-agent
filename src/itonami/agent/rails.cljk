@@ -90,11 +90,81 @@
 (defn agent-models [rails]
   (vec (distinct (mapcat :models (filter :agent? (:local rails))))))
 
-(defn- candidates
-  "Rails that can answer `model`, best first. \"auto\" / blank / unknown model
-  -> every agent-capable rail, each with its own first model."
+(def min-edge-weight
+  "Minimum positive Dijkstra edge weight (Shortest-Expected-Delay floor) so
+  edge costs are strictly positive and deterministic."
+  0.01)
+
+(defn- tget [m & ks]
+  (let [tel (when (map? (:telemetry m)) (:telemetry m))
+        stel (when (map? (get m "telemetry")) (get m "telemetry"))]
+    (reduce (fn [_ k]
+              (cond
+                (contains? m k) (reduced (get m k))
+                (and tel (contains? tel k)) (reduced (get tel k))
+                (and stel (contains? stel k)) (reduced (get stel k))
+                :else nil))
+            nil ks)))
+
+(defn rail-has-telemetry?
+  "True when rail carries any Dijkstra Shortest-Expected-Delay telemetry field."
+  [r]
+  (boolean
+   (some number?
+         [(tget r :queue-wait-ms :queueWaitMs "queue_wait_ms" "queueWaitMs")
+          (tget r :touch-ms :touchMs "touch_ms" "touchMs")
+          (tget r :error-rework-prob :errorReworkProb "error_rework_prob" "errorReworkProb")
+          (tget r :retry-backoff-ms :retryBackoffMs "retry_backoff_ms" "retryBackoffMs")
+          (tget r :rework-ms :reworkMs "rework_ms" "reworkMs")
+          (tget r :bundle-cache-cold-penalty :bundleCacheColdPenalty "bundle_cache_cold_penalty" "bundleCacheColdPenalty")])))
+
+(defn rail-eligible?
+  "Fail-closed pruning for rails: reject open circuit breaker, critical memory
+  pressure (pressure_level >= 4), stopped, or rope-closed."
+  [r]
+  (let [breaker? (boolean (tget r :breaker-open? :breakerOpen "breaker_open" "breakerOpen"))
+        stopped? (boolean (tget r :stopped? :stopped "stopped"))
+        rope-closed? (or (true? (tget r :rope-closed? :ropeClosed "rope_closed" "ropeClosed"))
+                         (false? (tget r :rope-release-open :ropeReleaseOpen "rope_release_open" "ropeReleaseOpen")))
+        pressure (tget r :pressure-level :pressureLevel "pressure_level" "pressureLevel")]
+    (and (not breaker?)
+         (not stopped?)
+         (not rope-closed?)
+         (not (and (number? pressure) (>= pressure 4))))))
+
+(defn expected-delay-score
+  "Deterministic Dijkstra Shortest-Expected-Delay edge weight:
+    max(MIN_EDGE_WEIGHT, W_queue + T_touch + P_err_rework * (B_retry + T_rework) + bundle-cache-cold-penalty)
+  with MIN_EDGE_WEIGHT = 0.01."
+  [r]
+  (let [w-queue (max 0 (or (tget r :queue-wait-ms :queueWaitMs "queue_wait_ms" "queueWaitMs") 0))
+        t-touch (max 0 (or (tget r :touch-ms :touchMs "touch_ms" "touchMs") 0))
+        p-err (min 1.0 (max 0.0 (or (tget r :error-rework-prob :errorReworkProb "error_rework_prob" "errorReworkProb") 0.0)))
+        b-retry (max 0 (or (tget r :retry-backoff-ms :retryBackoffMs "retry_backoff_ms" "retryBackoffMs") 0))
+        t-rework (max 0 (or (tget r :rework-ms :reworkMs "rework_ms" "reworkMs") 0))
+        cold-pen (max 0 (or (tget r :bundle-cache-cold-penalty :bundleCacheColdPenalty "bundle_cache_cold_penalty" "bundleCacheColdPenalty") 0))
+        raw (+ w-queue t-touch (* p-err (+ b-retry t-rework)) cold-pen)]
+    (max min-edge-weight raw)))
+
+(defn rank-candidates
+  "Prune ineligible rails fail-closed, then order by Dijkstra
+  Shortest-Expected-Delay when telemetry is present; otherwise preserve
+  deterministic static :priority fallback."
+  [rs]
+  (let [eligible (vec (filter rail-eligible? rs))
+        use-dijkstra? (boolean (some rail-has-telemetry? eligible))]
+    (if use-dijkstra?
+      (vec (sort-by (fn [r] [(expected-delay-score r) (or (:priority r) 0) (str (:name r))])
+                    (map #(assoc % :expected-delay-ms (expected-delay-score %)) eligible)))
+      (vec (sort-by (fn [r] [(or (:priority r) 0) (str (:name r))]) eligible)))))
+
+(defn candidates
+  "Rails that can answer `model`, best first via Dijkstra Shortest-Expected-Delay
+  (with fail-closed pruning and static :priority fallback when telemetry is
+  absent). \"auto\" / blank / unknown model -> every agent-capable rail, each
+  with its own first model."
   [rails model]
-  (let [rs (sort-by :priority (:local rails))
+  (let [rs (rank-candidates (:local rails))
         exact (filter #(some #{model} (:models %)) rs)]
     (if (seq exact)
       (map #(assoc % :use-model model) exact)

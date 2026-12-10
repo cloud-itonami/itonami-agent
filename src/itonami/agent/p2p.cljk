@@ -463,16 +463,101 @@
     ;; same way). So only the overlay above, no append.
     merged))
 
+(def min-edge-weight
+  "Minimum positive Dijkstra edge weight floor (0.01)."
+  0.01)
+
+(defn- pget [peer & ks]
+  (let [tel (or (:telemetry peer) (get peer "telemetry"))
+        hl (or (:health peer) (get peer "health"))]
+    (reduce (fn [_ k]
+              (cond
+                (contains? peer k) (reduced (get peer k))
+                (and (map? tel) (contains? tel k)) (reduced (get tel k))
+                (and (map? hl) (contains? hl k)) (reduced (get hl k))
+                :else nil))
+            nil ks)))
+
+(defn peer-has-telemetry?
+  "True when a peer info map carries explicit Dijkstra Shortest-Expected-Delay
+  telemetry fields."
+  [peer]
+  (boolean
+   (some number?
+         [(pget peer :queue-wait-ms :queueWaitMs "queue_wait_ms" "queueWaitMs")
+          (pget peer :touch-ms :touchMs "touch_ms" "touchMs")
+          (pget peer :error-rework-prob :errorReworkProb "error_rework_prob" "errorReworkProb")
+          (pget peer :retry-backoff-ms :retryBackoffMs "retry_backoff_ms" "retryBackoffMs")
+          (pget peer :rework-ms :reworkMs "rework_ms" "reworkMs")
+          (pget peer :bundle-cache-cold-penalty :bundleCacheColdPenalty "bundle_cache_cold_penalty" "bundleCacheColdPenalty")])))
+
+(defn peer-eligible?
+  "Fail-closed peer pruning: reject errored peers, open circuit breakers,
+  critical memory pressure (pressure_level >= 4), stopped peers, or closed TOC
+  rope release."
+  [peer]
+  (let [breaker? (boolean (pget peer :breaker-open? :breakerOpen "breaker_open" "breakerOpen"))
+        stopped? (boolean (pget peer :stopped? :stopped "stopped"))
+        rope-closed? (or (true? (pget peer :rope-closed? :ropeClosed "rope_closed" "ropeClosed"))
+                         (false? (pget peer :rope-release-open :ropeReleaseOpen "rope_release_open" "ropeReleaseOpen")))
+        pressure (pget peer :pressure-level :pressureLevel "pressure_level" "pressureLevel")]
+    (and (not (:error peer))
+         (not breaker?)
+         (not stopped?)
+         (not rope-closed?)
+         (not (and (number? pressure) (>= pressure 4))))))
+
+(defn peer-expected-delay
+  "Deterministic Dijkstra Shortest-Expected-Delay edge weight for a peer:
+    max(0.01, W_queue + T_touch + P_err_rework * (B_retry + T_rework) + bundle-cache-cold-penalty)."
+  ([peer] (peer-expected-delay peer nil))
+  ([peer cid]
+   (let [has-cid? (boolean (and cid (some #(= cid (get % "cid")) (get peer "profiles"))))
+         warm-override (pget peer :bundle-cache-warm :bundleCacheWarm "bundle_cache_warm" "bundleCacheWarm")
+         warm? (if (some? warm-override) (boolean warm-override) has-cid?)
+         explicit-cold (pget peer :bundle-cache-cold-penalty :bundleCacheColdPenalty "bundle_cache_cold_penalty" "bundleCacheColdPenalty")
+         cold-pen (cond
+                    warm? 0
+                    (number? explicit-cold) (max 0 explicit-cold)
+                    cid 5000
+                    :else 0)
+         load (max 0 (or (get peer "load") 0))
+         t-touch (max 0 (or (pget peer :touch-ms :touchMs "touch_ms" "touchMs") 0))
+         w-queue (max 0 (or (pget peer :queue-wait-ms :queueWaitMs "queue_wait_ms" "queueWaitMs")
+                            (if (pos? t-touch) (* load t-touch) 0)))
+         p-err (min 1.0 (max 0.0 (or (pget peer :error-rework-prob :errorReworkProb "error_rework_prob" "errorReworkProb") 0.0)))
+         b-retry (max 0 (or (pget peer :retry-backoff-ms :retryBackoffMs "retry_backoff_ms" "retryBackoffMs") 0))
+         t-rework (max 0 (or (pget peer :rework-ms :reworkMs "rework_ms" "reworkMs") 0))
+         raw (+ w-queue t-touch (* p-err (+ b-retry t-rework)) cold-pen)]
+     (max min-edge-weight raw))))
+
+(defn rank-peers
+  "Prune ineligible peers fail-closed, then order by Dijkstra
+  Shortest-Expected-Delay when telemetry is present; fall back deterministically
+  to warm-cid + lowest load when telemetry is absent."
+  ([peers] (rank-peers peers nil))
+  ([peers cid]
+   (let [eligible (vec (filter peer-eligible? peers))
+         use-dijkstra? (boolean (some peer-has-telemetry? eligible))]
+     (if use-dijkstra?
+       (vec (sort-by (fn [p] [(peer-expected-delay p cid) (get p "load" 0) (str (:did p))])
+                     (map #(assoc % :expected-delay-ms (peer-expected-delay % cid)) eligible)))
+       (vec (sort-by (fn [p] [(if (and cid (some #(= cid (get % "cid")) (get p "profiles"))) 0 1)
+                              (get p "load" 0)
+                              (str (:did p))])
+                     eligible))))))
+
 (defn- infer-peers
-  "Trusted, reachable peers that lend a model for this request, least loaded first."
+  "Trusted, reachable, eligible peers that lend a model for this request,
+  ordered by Dijkstra Shortest-Expected-Delay (or least loaded static fallback)."
   [infos model]
   (let [{:keys [trusted]} (read-peers)
         me (:did (node-key))
         auto? (or (str/blank? model) (= model "auto"))]
     (->> infos
-         (filter #(and (not (:error %)) (contains? trusted (:did %)) (not= me (:did %))
+         (filter #(and (peer-eligible? %) (contains? trusted (:did %)) (not= me (:did %))
                        (if auto? (seq (get % "agent_models")) (some #{model} (get % "models")))))
-         (sort-by #(get % "load" 0)))))
+         (rank-peers))))
 
 (defn infer-via-peers
   "Ask trusted peers to answer body from THEIR own rails. Resolves to
@@ -654,15 +739,16 @@
     (vec (concat first-hop second-hop))))
 
 (defn pick-peer
-  "Trusted, reachable, not full; prefer a peer that already holds cid, then
-  lowest load."
+  "Trusted, reachable, eligible, not full; ordered by Dijkstra
+  Shortest-Expected-Delay when telemetry is present, falling back to warm CID
+  then lowest load when telemetry is absent."
   [infos cid]
   (let [{:keys [trusted]} (read-peers)
         me (:did (node-key))]
     (->> infos
-         (filter #(and (not (:error %)) (contains? trusted (:did %)) (not= me (:did %))
+         (filter #(and (peer-eligible? %) (contains? trusted (:did %)) (not= me (:did %))
                        (< (get % "load" 0) (get % "max_runs" 1))))
-         (sort-by (fn [i] [(if (some #(= cid (get % "cid")) (get i "profiles")) 0 1) (get i "load" 0)]))
+         (#(rank-peers % cid))
          first)))
 
 (defn remote-run

@@ -52,7 +52,8 @@
                      :jobs (count jobs)
                      :enabled-jobs (count (filter #(true? (get % "enabled")) jobs))
                      :runtime-state (get-in b ["runtime" "state"])
-                     :linear (get-in b ["linear" "state"])}))})))
+                     :linear (get-in b ["linear" "state"])
+                     :flow-metrics (get b "flowMetrics")}))})))
 
 ;; ------------------------------------------------------------ board
 
@@ -68,13 +69,19 @@
       {:issues (vec (for [n nodes
                           :let [t (get-in n ["state" "type"])]
                           :when (and (string? (get n "identifier")) (contains? state-index t))]
-                      {:id (get n "identifier")
-                       :title (get n "title")
-                       :state (get-in n ["state" "name"])
-                       :state-type t
-                       :assignee (get-in n ["assignee" "name"])
-                       :priority (get n "priority")
-                       :estimate (get n "estimate")}))})))
+                      (cond-> {:id (get n "identifier")
+                               :title (get n "title")
+                               :state (get-in n ["state" "name"])
+                               :state-type t
+                               :assignee (get-in n ["assignee" "name"])
+                               :priority (get n "priority")
+                               :estimate (get n "estimate")}
+                        (some? (or (get n "bufferColor") (get n "buffer_color")))
+                        (assoc :buffer-color (or (get n "bufferColor") (get n "buffer_color")))
+                        (number? (or (get n "bufferUrgency") (get n "buffer_urgency")))
+                        (assoc :buffer-urgency (or (get n "bufferUrgency") (get n "buffer_urgency")))
+                        (number? (or (get n "constraintCongestion") (get n "constraint_congestion")))
+                        (assoc :constraint-congestion (or (get n "constraintCongestion") (get n "constraint_congestion"))))))})))
 
 ;; ------------------------------------------------------------ dandori work rules
 ;; Ported from cloud-itonami/app-itonami-dandori kotoba/dandori/work.kotoba
@@ -98,6 +105,35 @@
 (defn- priority-rank [p] (if (and (number? p) (<= 1 p 4)) p 5))
 (defn- issue-number [id] (or (some-> (re-find #"(\d+)$" (str id)) second parse-long) 0))
 
+(defn buffer-color-rank
+  "TOC buffer priority rank: red (0) > yellow (1) > green (2) > unset (3)."
+  [color]
+  (case (some-> color name str/lower-case)
+    "red" 0
+    "yellow" 1
+    "green" 2
+    3))
+
+(defn- neg-urgency [u]
+  (if (number? u) (- (double u)) 0.0))
+
+(defn- congestion-rank [c]
+  (if (number? c) (double c) 0.0))
+
+(defn toc-take-key
+  "Deterministic sort key for `next-take`: preserves Dandori take-rank first
+  (resume > orphan > new/plan), then TOC buffer urgency (`red > yellow > green`
+  and higher `:buffer-urgency`), then Dandori priority, then lower constraint
+  congestion, then issue number. For baseline fixtures without TOC buffer
+  fields, reduces identically to `[take-rank priority-rank issue-number]`."
+  [issue]
+  [(take-rank (:reason issue))
+   (buffer-color-rank (or (:buffer-color issue) (get issue "bufferColor")))
+   (neg-urgency (or (:buffer-urgency issue) (get issue "bufferUrgency")))
+   (priority-rank (:priority issue))
+   (congestion-rank (or (:constraint-congestion issue) (get issue "constraintCongestion")))
+   (issue-number (:id issue))])
+
 (defn bound-issues
   "The board issues that belong to a bot: assigned to it by name, or named
   by its own job receipts (bots record work as Linear issues while the
@@ -108,13 +144,16 @@
 
 (defn next-take
   "The issue this bot (as a worker) would take next from its bound issues,
-  with the dandori reason; nil when nothing is takeable. Claims and blockers
-  are not in an export, so none are assumed."
+  with the dandori reason; nil when nothing is takeable. Incorporates TOC
+  buffer urgency (`red > yellow > green`) and constraint congestion
+  tie-breaking while keeping existing Dandori order intact for ties and
+  baseline fixtures. Claims and blockers are not in an export, so none are
+  assumed."
   [bound]
   (->> bound
        (map (fn [i] (assoc i :reason (take-reason (state-index (:state-type i)) 2 1 0 false))))
        (filter #(take-ok? (:reason %)))
-       (sort-by (juxt #(take-rank (:reason %)) #(priority-rank (:priority %)) #(issue-number (:id %))))
+       (sort-by toc-take-key)
        first))
 
 ;; ------------------------------------------------------------ activity
@@ -169,13 +208,16 @@
     {:observed-at (get v "observedAt")
      :generated-at (get v "generatedAt")
      :hourly (vec (keep valid-hour-pair (get v "hourly")))
+     :flow-metrics (get v "flowMetrics")
      :bots (into {} (for [[k b] (get v "bots") :when (bot-key k)]
                       [(bot-key k) {:runs (get b "runs" 0) :measured (get b "measured" 0)
                                     :last-at (get b "lastAt") :issues (vec (get b "issues"))
                                     :jobs (vec (get b "jobs"))
                                     :in-progress-at (get b "inProgressAt")
                                     :usage (get b "usage")
-                                    :deliveries (vec (get b "deliveries"))}]))}
+                                    :deliveries (vec (get b "deliveries"))
+                                    :run-durations (vec (get b "runDurations"))
+                                    :flow-metrics (get b "flowMetrics")}]))}
     {:error "not an itonami.autonomy-snapshot.v1"}))
 
 (defn kind-of
@@ -218,6 +260,8 @@
                             (<= (- now (:in-progress-at a)) stale-after)))
      :usage (:usage a)
      :deliveries (:deliveries a [])
+     :run-durations (:run-durations a [])
+     :flow-metrics (or (:flow-metrics a) (:flow-metrics bot))
      :next (next-take mine)}))
 
 (def state-order [:active :stale :scheduled :held :unknown])
