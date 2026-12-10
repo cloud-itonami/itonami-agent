@@ -10,6 +10,7 @@
     - exit reasons: completed | max_iterations_reached(N/N) | budget_exhausted | provider_error"
   (:require [clojure.string :as str]
             [promesa.core :as p]
+            ["node:fs/promises" :as fsp]
             [itonami.agent.host :as h]
             [itonami.agent.provider :as provider]
             [itonami.agent.process :as proc]
@@ -194,6 +195,210 @@ Use tools to act; do not describe a tool call instead of making it. Independent 
                                default)))
      :else default)))
 
+(def default-max-turns
+  "Finite default turn ceiling when no explicit caller/config/env max_turns is
+  provided (TOC/Syachi bounded execution). Explicit overrides (including 0 or
+  unlimited spellings) remain honored."
+  40)
+
+(def default-run-budget-seconds
+  "Finite default run wall-clock budget in seconds so system-one/loop.edn's 80%
+  wrap-up threshold is active by default instead of dormant (0). Explicit
+  non-negative overrides (including 0) remain honored."
+  900)
+
+(def default-max-scope-score 10.0)
+(def default-max-touch-ms (* default-run-budget-seconds 1000))
+(def default-max-tokens-per-run 200000)
+
+(def telemetry-stages
+  #{"queued" "estimate" "plan" "implement" "test" "review" "ci" "merge" "done"})
+
+(defn- positive-int-or [raw fallback]
+  (let [n (cond
+            (number? raw) (when (js/Number.isFinite raw) (js/Math.trunc raw))
+            (string? raw) (parse-turn-count (str/trim raw))
+            :else nil)]
+    (if (and (number? n) (pos? n)) n fallback)))
+
+(defn resolve-effective-max-turns
+  "Resolve the run loop's effective turn limit with an explicit configurable
+  finite default (`default-max-turns`, overridable via config
+  agent.default_max_turns or ITONAMI_DEFAULT_MAX_TURNS) when no explicit
+  max_turns override is set. Explicit caller/config/env values (including
+  non-negative/unlimited spellings) are honored via `resolve-turn-limit`."
+  ([opt-val config env-val]
+   (resolve-effective-max-turns opt-val config env-val nil))
+  ([opt-val config env-val explicit-default]
+   (let [finite-default (positive-int-or
+                         (or explicit-default
+                             (get-in config ["agent" "default_max_turns"])
+                             (h/env "ITONAMI_DEFAULT_MAX_TURNS"))
+                         default-max-turns)
+         candidate (reduce (fn [_ x] (if (some? x) (reduced x) nil)) nil
+                           [opt-val (get-in config ["agent" "max_turns"]) (get config "max_turns") env-val])]
+     (if (some? candidate)
+       (resolve-turn-limit candidate finite-default)
+       finite-default))))
+
+(defn resolve-run-budget-seconds
+  "Resolve the run loop's wall-clock budget in seconds. Uses finite
+  `default-run-budget-seconds` (overridable via agent.default_run_budget_seconds
+  or ITONAMI_DEFAULT_RUN_BUDGET_SECONDS) when unset so the 80% wrap-up rule in
+  system-one/loop.edn is active by default, while honoring any explicit
+  non-negative caller/config override (including 0 to disable in tests)."
+  ([opt-budget-s config]
+   (resolve-run-budget-seconds opt-budget-s config nil))
+  ([opt-budget-s config explicit-default]
+   (let [finite-default (positive-int-or
+                         (or explicit-default
+                             (get-in config ["agent" "default_run_budget_seconds"])
+                             (h/env "ITONAMI_DEFAULT_RUN_BUDGET_SECONDS"))
+                         default-run-budget-seconds)
+         candidate (reduce (fn [_ x] (if (some? x) (reduced x) nil)) nil
+                           [opt-budget-s (get-in config ["agent" "run_budget_seconds"])])]
+     (cond
+       (nil? candidate) finite-default
+       (and (number? candidate) (js/Number.isFinite candidate) (>= candidate 0)) candidate
+       (string? candidate) (let [n (js/Number (str/trim candidate))]
+                             (if (and (js/Number.isFinite n) (>= n 0)) n finite-default))
+       :else finite-default))))
+
+;; ---------------------------------------------------------------- scope ceiling gate
+
+(defn- scope-get [m & ks]
+  (reduce (fn [_ k] (if (contains? m k) (reduced (get m k)) nil)) nil ks))
+
+(defn evaluate-scope-gate
+  "Pre-dispatch worker scope ceiling check. Evaluates `scopeScore`,
+  `maxTouchMs`, `maxTokensPerRun`, and `doneMeans` against worker ceilings.
+  When scope exceeds ceiling (or `doneMeans` is missing when required), fails
+  closed with structured `WORKER_SCOPE_TOO_LARGE` indicating a required 2..10
+  bounded child split."
+  ([scope-spec] (evaluate-scope-gate scope-spec {}))
+  ([scope-spec defaults]
+   (if-not (map? scope-spec)
+     {:ok? true :code "SCOPE_OK" :violations []}
+     (let [scope-score (scope-get scope-spec :scope-score :scopeScore "scopeScore" "scope_score")
+           max-scope (or (scope-get scope-spec :max-scope-score :maxScopeScore "maxScopeScore" "max_scope_score")
+                         (:max-scope-score defaults) default-max-scope-score)
+           est-touch (scope-get scope-spec :estimated-touch-ms :estimatedTouchMs "estimatedTouchMs" "estimated_touch_ms")
+           max-touch (or (scope-get scope-spec :max-touch-ms :maxTouchMs "maxTouchMs" "max_touch_ms")
+                         (:max-touch-ms defaults) default-max-touch-ms)
+           est-tokens (scope-get scope-spec :estimated-tokens :estimatedTokens "estimatedTokens" "estimated_tokens")
+           max-tokens (or (scope-get scope-spec :max-tokens-per-run :maxTokensPerRun "maxTokensPerRun" "max_tokens_per_run")
+                          (:max-tokens-per-run defaults) default-max-tokens-per-run)
+           done-means (scope-get scope-spec :done-means :doneMeans "doneMeans" "done_means")
+           require-done? (not (false? (scope-get scope-spec :require-done-means? :requireDoneMeans "requireDoneMeans" "require_done_means")))
+           violations (cond-> []
+                        (and (number? scope-score) (number? max-scope) (pos? max-scope) (> scope-score max-scope))
+                        (conj {:metric "scopeScore" :value scope-score :ceiling max-scope
+                               :ratio (/ scope-score max-scope)})
+
+                        (and (number? est-touch) (number? max-touch) (pos? max-touch) (> est-touch max-touch))
+                        (conj {:metric "maxTouchMs" :value est-touch :ceiling max-touch
+                               :ratio (/ est-touch max-touch)})
+
+                        (and (number? est-tokens) (number? max-tokens) (pos? max-tokens) (> est-tokens max-tokens))
+                        (conj {:metric "maxTokensPerRun" :value est-tokens :ceiling max-tokens
+                               :ratio (/ est-tokens max-tokens)})
+
+                        (and require-done? (or (nil? done-means) (str/blank? (str done-means))))
+                        (conj {:metric "doneMeans" :value done-means :ceiling "non-empty"}))]
+       (if (empty? violations)
+         {:ok? true
+          :code "SCOPE_OK"
+          :violations []
+          :scope {:scopeScore scope-score :maxScopeScore max-scope
+                  :maxTouchMs max-touch :maxTokensPerRun max-tokens :doneMeans done-means}}
+         (let [ratios (keep :ratio violations)
+               max-ratio (if (seq ratios) (apply max ratios) 2)
+               recommended (max 2 (min 10 (int (js/Math.ceil max-ratio))))]
+           {:ok? false
+            :code "WORKER_SCOPE_TOO_LARGE"
+            :reason (str "Work item exceeds worker scope ceiling ("
+                         (str/join ", " (map :metric violations))
+                         "); decompose into 2..10 bounded child items before dispatch.")
+            :violations violations
+            :required-split {:min-children 2 :max-children 10 :recommended-children recommended}
+            :scope {:scopeScore scope-score :maxScopeScore max-scope
+                    :estimatedTouchMs est-touch :maxTouchMs max-touch
+                    :estimatedTokens est-tokens :maxTokensPerRun max-tokens
+                    :doneMeans done-means}}))))))
+
+;; ---------------------------------------------------------------- JSONL telemetry sink & OSDK bridge
+
+(defn default-telemetry-file
+  "Default append-only JSONL telemetry path for loop hop/tool and touch/wait
+  spans. Configurable via ITONAMI_TELEMETRY_FILE or ITONAMI_DIR."
+  []
+  (or (not-empty (str (h/env "ITONAMI_TELEMETRY_FILE")))
+      (h/join (h/expand (or (h/env "ITONAMI_DIR") "~/.itonami")) "telemetry" "loop-spans.jsonl")))
+
+(defn normalize-stage [stage]
+  (let [s (some-> stage name str/lower-case)]
+    (if (contains? telemetry-stages s) s "implement")))
+
+(defn flow-efficiency
+  "Flow efficiency = touchMs / (touchMs + waitMs), or nil when total is 0."
+  [touch-ms wait-ms]
+  (let [total (+ (max 0 (or touch-ms 0)) (max 0 (or wait-ms 0)))]
+    (when (pos? total)
+      (/ (max 0 (or touch-ms 0)) total))))
+
+(defn- iso-utc []
+  (.toISOString (js/Date.)))
+
+(defn telemetry->osdk-stage-transition
+  "Format a persisted JSONL telemetry record into a camelCase OSDK
+  `record-stage-transition` action payload matching management/toc-control."
+  [entry {:keys [work-item-id run-id transition-id actual-touch-ms actual-wait-ms]}]
+  (let [from-stage (normalize-stage (or (get entry "from_stage") (get entry "stage")))
+        to-stage (normalize-stage (or (get entry "to_stage") (get entry "stage") from-stage))
+        span-kind (if (= "wait" (get entry "span_kind")) "wait" "touch")
+        duration-ms (max 0 (js/Math.trunc (or (get entry "duration_ms") (get entry "ms") 0)))
+        touch-after (+ (or actual-touch-ms 0) (if (= span-kind "touch") duration-ms 0))
+        wait-after (+ (or actual-wait-ms 0) (if (= span-kind "wait") duration-ms 0))]
+    {"workItem" (or (get entry "work_item_id") work-item-id)
+     "executionRun" (or (get entry "run_id") run-id)
+     "transitionId" (or (get entry "transition_id") transition-id (str "tr-" (h/random-hex 6)))
+     "workItemId" (or (get entry "work_item_id") work-item-id)
+     "runId" (or (get entry "run_id") run-id)
+     "fromStage" from-stage
+     "toStage" to-stage
+     "spanKind" span-kind
+     "durationMs" duration-ms
+     "actualTouchMs" touch-after
+     "actualWaitMs" wait-after
+     "reason" (str (or (get entry "reason") (get entry "event") "loop-span"))
+     "recordedAt" (or (get entry "recorded_at") (iso-utc))}))
+
+(defn- make-telemetry-sink
+  "Create a non-blocking append-only JSONL telemetry writer with safe error
+  fallback. Writes are chained onto an internal Promise queue so the turn loop
+  never blocks on disk I/O, and `flush!` drains pending writes on run exit."
+  [path]
+  (let [queue (atom (p/resolved nil))
+        dir-ready? (atom false)
+        records (atom [])
+        write! (fn [rec]
+                 (swap! records conj rec)
+                 (when (and (string? path) (not (str/blank? path)))
+                   (let [line (str (h/json-str rec) "\n")]
+                     (swap! queue
+                            (fn [prev]
+                              (-> prev
+                                  (p/then (fn [_]
+                                            (if @dir-ready?
+                                              (fsp/appendFile path line "utf8")
+                                              (-> (fsp/mkdir (h/dirname path) #js {:recursive true})
+                                                  (p/then (fn [_]
+                                                            (reset! dir-ready? true)
+                                                            (fsp/appendFile path line "utf8")))))))
+                                  (p/catch (fn [_] nil))))))))
+        flush! (fn [] @queue)]
+    {:path path :records records :write! write! :flush! flush!}))
+
 (defn resolve-max-turns
   "Hermes hermes_cli/cli_init_mixin._init_turn_limits — the turn cap is the
   first NON-nil of (CLI/API value, agent.max_turns, root-level max_turns,
@@ -215,12 +420,70 @@ Use tools to act; do not describe a tool call instead of making it. Independent 
                                                 load-context? max-turns budget-s on-event peer? steer-queue cancelled?
                                                 reasoning-effort max-tokens
                                                 task-id session-key subagent async-delivery?
-                                                history instructions before-tool tool-overrides clarify-fn]
+                                                history instructions before-tool tool-overrides clarify-fn
+                                                scope stage work-item-id run-id queue-wait-ms telemetry-file]
                                          :as options}]
-  (let [max-turns (resolve-max-turns max-turns config (h/env "HERMES_MAX_ITERATIONS"))
-        budget-ms (* 1000 (or budget-s (get-in config ["agent" "run_budget_seconds"]) 0))
-        hops (provider/decentralize (provider/chain config {:model model :provider provider :pinned? pinned?})
-                                    (:itonami prof) config)
+  (let [max-turns (resolve-effective-max-turns max-turns config (h/env "HERMES_MAX_ITERATIONS"))
+        budget-s (resolve-run-budget-seconds budget-s config)
+        budget-ms (* 1000 budget-s)
+        run-id (or run-id (str "run-" (h/random-hex 8)))
+        active-stage (normalize-stage (or stage "implement"))
+        t-path (cond
+                 (false? telemetry-file) nil
+                 (string? telemetry-file) telemetry-file
+                 (string? (get-in config ["agent" "telemetry_file"])) (get-in config ["agent" "telemetry_file"])
+                 :else (default-telemetry-file))
+        sink (make-telemetry-sink t-path)
+        scope-spec (or scope (get-in config ["agent" "scope_ceiling"]))
+        scope-gate (when scope-spec
+                     (evaluate-scope-gate scope-spec
+                                          {:max-touch-ms (if (pos? budget-ms) budget-ms default-max-touch-ms)
+                                           :max-tokens-per-run (or max-tokens
+                                                                   (get-in config ["agent" "max_tokens_per_run"])
+                                                                   default-max-tokens-per-run)}))
+        touch-ms (atom 0)
+        wait-ms (atom (max 0 (if (number? queue-wait-ms) (js/Math.trunc queue-wait-ms) 0)))
+        record-span! (fn [ev]
+                       (let [rec (merge {"run_id" run-id
+                                         "task_id" (or task-id "")
+                                         "work_item_id" (or work-item-id "")
+                                         "stage" active-stage
+                                         "recorded_at" (iso-utc)}
+                                        ev)]
+                         ((:write! sink) rec)))]
+    (when (and (number? queue-wait-ms) (pos? queue-wait-ms))
+      (record-span! {"event" "stage-span" "from_stage" "queued" "to_stage" active-stage
+                     "span_kind" "wait" "duration_ms" (js/Math.trunc queue-wait-ms)
+                     "reason" "pre-dispatch-queue-wait"}))
+    (if (and scope-gate (not (:ok? scope-gate)))
+      (let [emit (or on-event (fn [_]))
+            err (select-keys scope-gate [:code :reason :violations :required-split :scope])]
+        (emit {:event :scope-gate-refused :code (:code scope-gate) :required-split (:required-split scope-gate)})
+        (record-span! {"event" "scope-gate-refused"
+                       "span_kind" "wait"
+                       "duration_ms" 0
+                       "code" (:code scope-gate)
+                       "reason" (:reason scope-gate)
+                       "required_split" (:required-split scope-gate)})
+        (p/then ((:flush! sink))
+                (fn [_]
+                  {:final nil
+                   :exit-reason "WORKER_SCOPE_TOO_LARGE"
+                   :error err
+                   :scope-gate scope-gate
+                   :turns 0
+                   :max-turns max-turns
+                   :run-budget-seconds budget-s
+                   :messages []
+                   :usage {"prompt_tokens" 0 "completion_tokens" 0 "total_tokens" 0}
+                   :attempts []
+                   :writes []
+                   :telemetry {:path t-path :run-id run-id :stage active-stage
+                               :touch-ms @touch-ms :wait-ms @wait-ms
+                               :flow-efficiency (flow-efficiency @touch-ms @wait-ms)
+                               :spans @(:records sink)}})))
+      (let [hops (provider/decentralize (provider/chain config {:model model :provider provider :pinned? pinned?})
+                                        (:itonami prof) config)
         requested-sets (when (nil? tool-names) (or toolsets ["hermes-cli"]))
         disabled (tools/execution-disabled-toolsets config platform)
         all-requested (or tool-names requested-sets)
@@ -308,114 +571,177 @@ Use tools to act; do not describe a tool call instead of making it. Independent 
                      :else nil)
         usage (atom {"prompt_tokens" 0 "completion_tokens" 0 "total_tokens" 0})
         wrapup-injected? (atom false)
-        add-usage! (fn [u] (when u (swap! usage #(merge-with + % (select-keys u ["prompt_tokens" "completion_tokens" "total_tokens"])))))]
+        add-usage! (fn [u] (when u (swap! usage #(merge-with + % (select-keys u ["prompt_tokens" "completion_tokens" "total_tokens"])))))
+        finalize-result (fn [res]
+                          (let [t-ms @touch-ms
+                                w-ms @wait-ms
+                                fe (flow-efficiency t-ms w-ms)
+                                total-ms (- (h/now-ms) t0)]
+                            (record-span! {"event" "run-complete"
+                                           "span_kind" "touch"
+                                           "duration_ms" total-ms
+                                           "exit_reason" (:exit-reason res)
+                                           "turns" (:turns res)
+                                           "max_turns" max-turns
+                                           "run_budget_seconds" budget-s
+                                           "wrapup_injected" @wrapup-injected?
+                                           "touch_ms" t-ms
+                                           "wait_ms" w-ms
+                                           "flow_efficiency" fe})
+                            (p/then ((:flush! sink))
+                                    (fn [_]
+                                      (assoc res
+                                             :max-turns max-turns
+                                             :run-budget-seconds budget-s
+                                             :wrapup-injected? @wrapup-injected?
+                                             :telemetry {:path t-path
+                                                         :run-id run-id
+                                                         :stage active-stage
+                                                         :touch-ms t-ms
+                                                         :wait-ms w-ms
+                                                         :total-ms total-ms
+                                                         :flow-efficiency fe
+                                                         :spans @(:records sink)})))))]
       (p/finally
-       (p/loop [messages (into [{"role" "system" "content"
-                                (str (system-prompt prof {:cwd cwd :platform platform
-                                                          :load-context? load-context?
-                                                          :skills? (boolean (some #{"skill_view"} names))
-                                                          :instructions instructions})
-                                     (or mcp-notice ""))}]
-                              (concat (history-messages history)
-                                      [{"role" "user" "content" prompt}]))
-             n 0
-             attempts []
-             last-hop nil]
-      (cond
-        (and cancelled? @cancelled?)
-        {:final nil :exit-reason "interrupted" :turns n :messages messages :usage @usage
-         :attempts attempts :writes @writes :provider (:provider last-hop) :model (:model last-hop)}
+       (p/then
+        (p/loop [messages (into [{"role" "system" "content"
+                                 (str (system-prompt prof {:cwd cwd :platform platform
+                                                           :load-context? load-context?
+                                                           :skills? (boolean (some #{"skill_view"} names))
+                                                           :instructions instructions})
+                                      (or mcp-notice ""))}]
+                               (concat (history-messages history)
+                                       [{"role" "user" "content" prompt}]))
+              n 0
+              attempts []
+              last-hop nil]
+       (cond
+         (and cancelled? @cancelled?)
+         {:final nil :exit-reason "interrupted" :turns n :messages messages :usage @usage
+          :attempts attempts :writes @writes :provider (:provider last-hop) :model (:model last-hop)}
 
-        (>= n max-turns)
-        {:final nil :exit-reason (str "max_iterations_reached(" n "/" max-turns ")") :turns n
-         :messages messages :usage @usage :attempts attempts :writes @writes
-         :provider (:provider last-hop) :model (:model last-hop)}
+         (>= n max-turns)
+         {:final nil :exit-reason (str "max_iterations_reached(" n "/" max-turns ")") :turns n
+          :messages messages :usage @usage :attempts attempts :writes @writes
+          :provider (:provider last-hop) :model (:model last-hop)}
 
-        (and (pos? budget-ms) (> (- (h/now-ms) t0) budget-ms))
-        {:final nil :exit-reason "budget_exhausted" :turns n :messages messages :usage @usage
-         :attempts attempts :writes @writes :provider (:provider last-hop) :model (:model last-hop)}
+         (and (pos? budget-ms) (> (- (h/now-ms) t0) budget-ms))
+         {:final nil :exit-reason "budget_exhausted" :turns n :messages messages :usage @usage
+          :attempts attempts :writes @writes :provider (:provider last-hop) :model (:model last-hop)}
 
-        :else
-        ;; pushed background-process notices (Hermes' completion queue)
-        ;; re-enter as messages between model turns, one per
-        ;; group_process_notifications group (watches/heartbeats are barriers)
-        (let [notices (proc/pending-notification-messages
-                       {:session-key session-key
-                        :surface-child? (boolean (get-in config ["delegation" "surface_child_process_notifications"]))})
-              messages (into messages (map (fn [n] {"role" "user" "content" n}) notices))]
-        (p/let [r (provider/complete hops env {:messages messages :tools schemas
-                                               :reasoning-effort (or reasoning-effort
-                                                                     (get-in config ["agent" "reasoning_effort"]))
-                                               :max-tokens (or max-tokens
-                                                               (get-in config ["model" "max_tokens"]))
-                                               :deadline-ms (when (pos? budget-ms) (+ t0 budget-ms))
-                                               :on-hop (fn [hop r ms]
-                                                         (emit {:event :hop :provider (:provider hop) :model (:model hop)
-                                                                :ms ms :ok (boolean (:ok r))
-                                                                :error (get-in r [:err :error])}))})]
-          (let [attempts (into attempts (:attempts r))]
-            (if-let [err (:err r)]
-              {:final nil :exit-reason "provider_error" :error err :turns n :messages messages
-               :usage @usage :attempts attempts :writes @writes}
-              (let [{:keys [message] :as resp} (:ok r)
-                    _ (add-usage! (:usage resp))
-                    calls (get message "tool_calls")
-                    assistant (cond-> {"role" "assistant" "content" (get message "content")}
-                                (seq calls) (assoc "tool_calls" calls))
-                    messages (conj messages assistant)]
-                (emit {:event :assistant :turn (inc n) :provider (:provider resp) :model (:model resp)
-                       :content (get message "content") :tool-calls (count calls)})
-                (if (empty? calls)
-                  {:final (or (get message "content") "") :exit-reason "completed" :turns (inc n)
-                   :messages messages :usage @usage :attempts attempts :writes @writes
-                   :provider (:provider resp) :model (:model resp)}
-                  (p/let [images (atom [])
-                          results (p/loop [[c & more] calls acc []]
-                                    (if (nil? c)
-                                      acc
-                                      (p/let [nm (get-in c ["function" "name"])
-                                              args (get-in c ["function" "arguments"])
-                                              args-map (try (if (string? args) (h/json-parse (if (str/blank? args) "{}" args)) args)
-                                                            (catch :default _ nil))
-                                              approved? (if (and before-tool (tools/approval-required? nm args-map))
-                                                          (before-tool {:id (get c "id") :name nm :arguments args})
-                                                          true)
-                                              t1 (h/now-ms)
-                                              _ (emit {:event :tool-start :name nm
-                                                       :args (if (or (some #{nm} tools/browser-tools)
-                                                                     (= nm "computer_use"))
-                                                               "[sensitive UI arguments redacted]"
-                                                               (subs (str args) 0 (min 160 (count (str args)))))})
-                                              out-result (if approved?
-                                                    (if (= nm "delegate_task")
-                                                      (if (map? args-map)
-                                                        (delegated-tasks prof names (assoc options
-                                                                                           :task-id task-id
-                                                                                           :session-key session-key)
-                                                                         args-map)
-                                                        (h/json-str {"error" "delegate_task arguments must be a JSON object"}))
-                                                      (tools/call (assoc ctx :tool-approved? approved?) names nm args))
-                                                    (h/json-str {"error" "Tool call denied by user."}))
-                                              out (tools/tool-result-text out-result)
-                                              out (let [steered (when steer-queue (not-empty @steer-queue))]
-                                                    (if steered
-                                                      (do (reset! steer-queue [])
-                                                          (str out "\n\n[STEER from the parent turn]\n" (str/join "\n" steered)))
-                                                      out))
-                                              _ (swap! images into (tools/tool-result-images out-result))]
-                                        (emit {:event :tool :name nm :bytes (count out)
-                                               :ms (- (h/now-ms) t1) :denied (not approved?)})
-                                        (p/recur more (conj acc {"role" "tool" "tool_call_id" (get c "id") "content" out})))))
-                          results (maybe-inject-run-budget-wrapup
-                                   results wrapup-injected? budget-ms (- (h/now-ms) t0))]
-                    (let [image-message (when (seq @images)
-                                          {"role" "user"
-                                           "content" (into [{"type" "text"
-                                                             "text" "Image output from the preceding tool call(s):"}]
-                                                           @images)})]
-                      (p/recur (cond-> (into messages results) image-message (conj image-message))
-                               (inc n) attempts resp)))))))))))
-       (fn [] (browser-runtime/close-session ctx)))))
+         :else
+         ;; pushed background-process notices (Hermes' completion queue)
+         ;; re-enter as messages between model turns, one per
+         ;; group_process_notifications group (watches/heartbeats are barriers)
+         (let [notices (proc/pending-notification-messages
+                        {:session-key session-key
+                         :surface-child? (boolean (get-in config ["delegation" "surface_child_process_notifications"]))})
+               messages (into messages (map (fn [n] {"role" "user" "content" n}) notices))]
+         (p/let [r (provider/complete hops env {:messages messages :tools schemas
+                                                :reasoning-effort (or reasoning-effort
+                                                                      (get-in config ["agent" "reasoning_effort"]))
+                                                :max-tokens (or max-tokens
+                                                                (get-in config ["model" "max_tokens"]))
+                                                :deadline-ms (when (pos? budget-ms) (+ t0 budget-ms))
+                                                :on-hop (fn [hop r ms]
+                                                          (let [ok? (boolean (:ok r))
+                                                                err-msg (get-in r [:err :error])]
+                                                            (swap! touch-ms + (max 0 ms))
+                                                            (record-span! {"event" "hop"
+                                                                           "span_kind" "touch"
+                                                                           "provider" (:provider hop)
+                                                                           "model" (:model hop)
+                                                                           "ms" ms
+                                                                           "duration_ms" ms
+                                                                           "ok" ok?
+                                                                           "error" err-msg})
+                                                            (emit {:event :hop :provider (:provider hop) :model (:model hop)
+                                                                   :ms ms :ok ok?
+                                                                   :error err-msg})))})]
+           (let [attempts (into attempts (:attempts r))]
+             (if-let [err (:err r)]
+               {:final nil :exit-reason "provider_error" :error err :turns n :messages messages
+                :usage @usage :attempts attempts :writes @writes}
+               (let [{:keys [message] :as resp} (:ok r)
+                     _ (add-usage! (:usage resp))
+                     calls (get message "tool_calls")
+                     assistant (cond-> {"role" "assistant" "content" (get message "content")}
+                                 (seq calls) (assoc "tool_calls" calls))
+                     messages (conj messages assistant)]
+                 (emit {:event :assistant :turn (inc n) :provider (:provider resp) :model (:model resp)
+                        :content (get message "content") :tool-calls (count calls)})
+                 (if (empty? calls)
+                   {:final (or (get message "content") "") :exit-reason "completed" :turns (inc n)
+                    :messages messages :usage @usage :attempts attempts :writes @writes
+                    :provider (:provider resp) :model (:model resp)}
+                   (p/let [images (atom [])
+                           results (p/loop [[c & more] calls acc []]
+                                     (if (nil? c)
+                                       acc
+                                       (p/let [nm (get-in c ["function" "name"])
+                                               args (get-in c ["function" "arguments"])
+                                               args-map (try (if (string? args) (h/json-parse (if (str/blank? args) "{}" args)) args)
+                                                             (catch :default _ nil))
+                                               t-approve (h/now-ms)
+                                               needs-approval? (boolean (and before-tool (tools/approval-required? nm args-map)))
+                                               approved? (if needs-approval?
+                                                           (before-tool {:id (get c "id") :name nm :arguments args})
+                                                           true)
+                                               approve-wait-ms (if needs-approval? (max 0 (- (h/now-ms) t-approve)) 0)
+                                               _ (when needs-approval?
+                                                   (swap! wait-ms + approve-wait-ms)
+                                                   (record-span! {"event" "stage-span"
+                                                                  "from_stage" active-stage
+                                                                  "to_stage" active-stage
+                                                                  "span_kind" "wait"
+                                                                  "duration_ms" approve-wait-ms
+                                                                  "reason" (str "approval-wait:" nm)}))
+                                               t1 (h/now-ms)
+                                               _ (emit {:event :tool-start :name nm
+                                                        :args (if (or (some #{nm} tools/browser-tools)
+                                                                      (= nm "computer_use"))
+                                                                "[sensitive UI arguments redacted]"
+                                                                (subs (str args) 0 (min 160 (count (str args)))))})
+                                               out-result (if approved?
+                                                     (if (= nm "delegate_task")
+                                                       (if (map? args-map)
+                                                         (delegated-tasks prof names (assoc options
+                                                                                            :task-id task-id
+                                                                                            :session-key session-key)
+                                                                          args-map)
+                                                         (h/json-str {"error" "delegate_task arguments must be a JSON object"}))
+                                                       (tools/call (assoc ctx :tool-approved? approved?) names nm args))
+                                                     (h/json-str {"error" "Tool call denied by user."}))
+                                               out (tools/tool-result-text out-result)
+                                               out (let [steered (when steer-queue (not-empty @steer-queue))]
+                                                     (if steered
+                                                       (do (reset! steer-queue [])
+                                                           (str out "\n\n[STEER from the parent turn]\n" (str/join "\n" steered)))
+                                                       out))
+                                               _ (swap! images into (tools/tool-result-images out-result))
+                                               tool-ms (max 0 (- (h/now-ms) t1))]
+                                         (swap! touch-ms + tool-ms)
+                                         (record-span! {"event" "tool"
+                                                        "span_kind" "touch"
+                                                        "name" nm
+                                                        "bytes" (count out)
+                                                        "ms" tool-ms
+                                                        "duration_ms" tool-ms
+                                                        "denied" (not approved?)})
+                                         (emit {:event :tool :name nm :bytes (count out)
+                                                :ms tool-ms :denied (not approved?)})
+                                         (p/recur more (conj acc {"role" "tool" "tool_call_id" (get c "id") "content" out})))))
+                           results (maybe-inject-run-budget-wrapup
+                                    results wrapup-injected? budget-ms (- (h/now-ms) t0))]
+                     (let [image-message (when (seq @images)
+                                           {"role" "user"
+                                            "content" (into [{"type" "text"
+                                                              "text" "Image output from the preceding tool call(s):"}]
+                                                            @images)})]
+                       (p/recur (cond-> (into messages results) image-message (conj image-message))
+                                (inc n) attempts resp)))))))))))
+        finalize-result)
+       (fn [] (browser-runtime/close-session ctx)))))))
 
 (defn delegate-state-file
   "Where the delegate registry persists: children and delivered ids SURVIVE

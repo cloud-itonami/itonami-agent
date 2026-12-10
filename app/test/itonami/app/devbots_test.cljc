@@ -292,3 +292,51 @@
       (is (= "merge" (get-in st [:deliveries 0 "action"])))
       (is (= :active (:state st)))
       (is (= ["AWAI-100"] (:issues st)) "cards still carry state, last run and issue"))))
+
+(deftest flow-efficiency-and-queue-wait-metrics
+  (testing "per-run durations, shinsa review queue wait, rework rate, and flow efficiency"
+    (let [queued-task
+          (task "AWAI-200" "cloud-itonami/itonami-agent"
+                {"run1.start" (ago (* 5 h)) "run1.end" (ago (* 4 h)) "run1.rc" "0"
+                 ;; 2 hours waiting in profile:shinsa review queue between run1.end and run2.start!
+                 "run2.start" (ago (* 2 h)) "run2.end" (ago h) "run2.rc" "0"
+                 "verdict.json" (verdict "AWAI-200" "approve")
+                 "deliver.json" (deliver "AWAI-200" "merge" "https://github.com/x/y/pull/20" true)})
+          rework-task
+          (task "AWAI-201" "cloud-itonami/itonami-agent"
+                {"run1.start" (ago (* 6 h)) "run1.end" (ago (* 5 h)) "run1.rc" "0"
+                 "run2.start" (ago (* 4 h)) "run2.end" (ago (* 3 h)) "run2.rc" "0"
+                 "run3.start" (ago (* 2 h)) "run3.end" (ago h) "run3.rc" "0"
+                 "verdict.json" (verdict "AWAI-201" "reject")
+                 "deliver.json" (deliver "AWAI-201" "hold" "https://github.com/x/y/pull/21" false)})
+          {:keys [catalog snapshot]} (build [queued-task rework-task] nil)
+          t200 (get-in snapshot ["flowMetrics" "tasks" "AWAI-200"])
+          t201 (get-in snapshot ["flowMetrics" "tasks" "AWAI-201"])
+          shinsa-snap (bot snapshot "profile:shinsa")
+          shinsa-cat (first (filter #(= "profile:shinsa" (get % "id"))
+                                    (get-in catalog ["organization" "bots"])))]
+      ;; AWAI-200: 1h impl + 1h review = 2h touch, 2h review queue wait -> 0.5 flow efficiency, 0 rework
+      (is (= (* 2 h) (get t200 "touchMs")))
+      (is (= (* 2 h) (get t200 "waitMs")))
+      (is (= (* 2 h) (get t200 "reviewQueueWaitMs")))
+      (is (= 0 (get t200 "reworkCount")))
+      (is (= 0.5 (get t200 "flowEfficiency")))
+      (is (= [h h] (mapv #(get % "durationMs") (get t200 "runDurations"))))
+      ;; AWAI-201: 3 runs x 1h = 3h touch, 2h wait (1h + 1h), 1 extra review run -> reworkCount 1
+      (is (= (* 3 h) (get t201 "touchMs")))
+      (is (= (* 2 h) (get t201 "waitMs")))
+      (is (= h (get t201 "reviewQueueWaitMs")))
+      (is (= 1 (get t201 "reworkCount")))
+      (is (= 0.6 (get t201 "flowEfficiency")))
+      ;; Exposed on both awai.bot-fleet.v1 catalog and itonami.autonomy-snapshot.v1
+      (is (= (* 3 h) (get-in shinsa-snap ["flowMetrics" "reviewQueueWaitMs"])))
+      (is (= (* 3 h) (get-in shinsa-cat ["flowMetrics" "reviewQueueWaitMs"])))
+      (is (= 0.5 (get-in snapshot ["flowMetrics" "reworkRate"])))
+      (is (= 0.5 (get-in catalog ["organization" "flowMetrics" "reworkRate"])))
+      ;; Autonomy reader preserves flowMetrics & runDurations
+      (let [act (a/activity-from snapshot)
+            org (a/org-from catalog)
+            shinsa-bot (first (filter #(= "profile:shinsa" (:id %)) (:bots org)))
+            st (a/bot-status shinsa-bot act {:issues []} now)]
+        (is (= (* 3 h) (get-in st [:flow-metrics "reviewQueueWaitMs"])))
+        (is (= 3 (count (:run-durations st))))))))

@@ -1,0 +1,221 @@
+(ns itonami.agent.toc-control-test
+  "TOC + Dijkstra work-control unit and integration tests for loop.cljk,
+  rails.cljk, p2p.cljk, and provider.cljk."
+  (:require [cljs.test :refer [deftest is testing async]]
+            [clojure.string :as str]
+            [promesa.core :as p]
+            ["node:fs" :as fs]
+            ["node:http" :as http]
+            ["node:os" :as os]
+            ["node:path" :as path]
+            [itonami.agent.host :as h]
+            [itonami.agent.loop :as agent-loop]
+            [itonami.agent.rails :as rails]
+            [itonami.agent.p2p :as p2p]
+            [itonami.agent.provider :as provider]))
+
+(deftest loop-finite-defaults-and-wrapup
+  (testing "effective defaults are finite and active for wrap-up (system-one/loop.edn 80%)"
+    (is (= 40 (agent-loop/resolve-effective-max-turns nil {} nil)))
+    (is (= 900 (agent-loop/resolve-run-budget-seconds nil {})))
+    ;; 80% of default 900s = 720,000 ms
+    (is (not (agent-loop/wrap-up? 719999 (* 1000 (agent-loop/resolve-run-budget-seconds nil {})))))
+    (is (agent-loop/wrap-up? 720000 (* 1000 (agent-loop/resolve-run-budget-seconds nil {})))))
+  (testing "configurable defaults and explicit caller overrides are honored cleanly"
+    (is (= 25 (agent-loop/resolve-effective-max-turns nil {"agent" {"default_max_turns" 25}} nil)))
+    (is (= 12 (agent-loop/resolve-effective-max-turns 12 {} nil)))
+    (is (= agent-loop/turn-limit-unlimited (agent-loop/resolve-effective-max-turns "unlimited" {} nil)))
+    (is (= 0 (agent-loop/resolve-run-budget-seconds 0 {})) "explicit 0 override disables budget")
+    (is (= 300 (agent-loop/resolve-run-budget-seconds nil {"agent" {"default_run_budget_seconds" 300}})))
+    (is (= 180 (agent-loop/resolve-run-budget-seconds 180 {"agent" {"run_budget_seconds" 600}})))))
+
+(deftest loop-scope-ceiling-gate
+  (testing "bounded scope passes"
+    (let [res (agent-loop/evaluate-scope-gate
+               {:scopeScore 6.5 :maxScopeScore 10.0
+                :estimatedTouchMs 120000 :maxTouchMs 600000
+                :estimatedTokens 50000 :maxTokensPerRun 200000
+                :doneMeans "Unit tests and parity checks pass"})]
+      (is (:ok? res))
+      (is (= "SCOPE_OK" (:code res)))))
+  (testing "oversized scope fails closed with WORKER_SCOPE_TOO_LARGE and 2..10 split"
+    (let [res (agent-loop/evaluate-scope-gate
+               {:scopeScore 24.0 :maxScopeScore 10.0
+                :estimatedTouchMs 1200000 :maxTouchMs 600000
+                :estimatedTokens 350000 :maxTokensPerRun 200000
+                :doneMeans "All modules migrated"})]
+      (is (false? (:ok? res)))
+      (is (= "WORKER_SCOPE_TOO_LARGE" (:code res)))
+      (is (= 2 (get-in res [:required-split :min-children])))
+      (is (= 10 (get-in res [:required-split :max-children])))
+      (is (<= 2 (get-in res [:required-split :recommended-children]) 10))
+      (is (= #{"scopeScore" "maxTouchMs" "maxTokensPerRun"}
+             (set (map :metric (:violations res)))))))
+  (testing "missing doneMeans fails closed"
+    (let [res (agent-loop/evaluate-scope-gate {:scopeScore 3.0 :doneMeans "   "})]
+      (is (false? (:ok? res)))
+      (is (= "WORKER_SCOPE_TOO_LARGE" (:code res)))
+      (is (= ["doneMeans"] (mapv :metric (:violations res)))))))
+
+(deftest loop-telemetry-osdk-bridge-and-flow-efficiency
+  (is (= 0.75 (agent-loop/flow-efficiency 300 100)))
+  (is (nil? (agent-loop/flow-efficiency 0 0)))
+  (let [payload (agent-loop/telemetry->osdk-stage-transition
+                 {"event" "tool" "stage" "implement" "span_kind" "touch" "ms" 250 "recorded_at" "2026-12-10T12:00:00.000Z"}
+                 {:work-item-id "wi-42" :run-id "run-9" :transition-id "tr-1"
+                  :actual-touch-ms 100 :actual-wait-ms 40})]
+    (is (= "wi-42" (get payload "workItemId")))
+    (is (= "run-9" (get payload "runId")))
+    (is (= "implement" (get payload "fromStage")))
+    (is (= "implement" (get payload "toStage")))
+    (is (= "touch" (get payload "spanKind")))
+    (is (= 250 (get payload "durationMs")))
+    (is (= 350 (get payload "actualTouchMs")))
+    (is (= 40 (get payload "actualWaitMs")))))
+
+(deftest loop-run-scope-refusal-and-jsonl-telemetry
+  (async done
+    (let [tmp (fs/mkdtempSync (path/join (os/tmpdir) "itonami-toc-loop-"))
+          tfile (path/join tmp "spans.jsonl")
+          prof {:name "toc-test" :home tmp :soul "Test soul" :env {}
+                :config {"model" {"provider" "local-mock" "default" "mock-1"}
+                         "providers" {"local-mock" {"base_url" "http://127.0.0.1:1/v1"}}}}]
+      (-> (agent-loop/run prof "Oversized refactor"
+                          {:cwd tmp
+                           :tool-names []
+                           :stage "plan"
+                           :work-item-id "wi-big"
+                           :queue-wait-ms 500
+                           :telemetry-file tfile
+                           :scope {:scopeScore 25 :maxScopeScore 10 :doneMeans "tests"}})
+          (p/then (fn [res]
+                    (is (= "WORKER_SCOPE_TOO_LARGE" (:exit-reason res)))
+                    (is (= "WORKER_SCOPE_TOO_LARGE" (get-in res [:error :code])))
+                    (is (= 40 (:max-turns res)))
+                    (is (= 900 (:run-budget-seconds res)))
+                    (is (= 0 (:turns res)))
+                    (is (= 500 (get-in res [:telemetry :wait-ms])))
+                    (let [lines (->> (str/split-lines (fs/readFileSync tfile "utf8"))
+                                     (remove str/blank?)
+                                     (mapv h/json-parse))]
+                      (is (= 2 (count lines)))
+                      (is (= "stage-span" (get (first lines) "event")))
+                      (is (= "wait" (get (first lines) "span_kind")))
+                      (is (= "scope-gate-refused" (get (second lines) "event"))))))
+          (p/finally (fn []
+                       (try (fs/rmSync tmp #js {:recursive true :force true}) (catch :default _ nil))
+                       (done)))))))
+
+(deftest loop-run-persists-hop-and-tool-timings-jsonl
+  (async done
+    (let [tmp (fs/mkdtempSync (path/join (os/tmpdir) "itonami-toc-mock-"))
+          tfile (path/join tmp "telemetry.jsonl")
+          call-count (atom 0)
+          srv (http/createServer
+               (fn [_req res]
+                 (let [n (swap! call-count inc)]
+                   (.writeHead res 200 #js {"Content-Type" "application/json"})
+                   (.end res
+                         (h/json-str
+                          (if (= 1 n)
+                            {"choices" [{"index" 0 "finish_reason" "tool_calls"
+                                         "message" {"role" "assistant" "content" nil
+                                                    "tool_calls" [{"id" "tc1" "type" "function"
+                                                                   "function" {"name" "todo"
+                                                                               "arguments" "{\"action\":\"list\"}"}}]}}]
+                             "usage" {"prompt_tokens" 10 "completion_tokens" 5 "total_tokens" 15}}
+                            {"choices" [{"index" 0 "finish_reason" "stop"
+                                         "message" {"role" "assistant" "content" "all done"}}]
+                             "usage" {"prompt_tokens" 12 "completion_tokens" 4 "total_tokens" 16}}))))))]
+      (.listen srv 0 "127.0.0.1"
+               (fn []
+                 (let [port (.-port (.address srv))
+                       prof {:name "toc-live" :home tmp :soul "Test soul" :env {}
+                             :config {"model" {"provider" "mock" "default" "mock-1"}
+                                      "providers" {"mock" {"base_url" (str "http://127.0.0.1:" port "/v1")}}}}]
+                   (-> (agent-loop/run prof "Check todos"
+                                       {:cwd tmp
+                                        :tool-names ["todo"]
+                                        :stage "implement"
+                                        :work-item-id "wi-live-1"
+                                        :queue-wait-ms 250
+                                        :telemetry-file tfile
+                                        :scope {:scopeScore 3 :maxScopeScore 10 :doneMeans "todo checked"}})
+                       (p/then (fn [res]
+                                 (is (= "completed" (:exit-reason res)))
+                                 (is (= "all done" (:final res)))
+                                 (is (= 40 (:max-turns res)))
+                                 (is (= 900 (:run-budget-seconds res)))
+                                 (let [lines (->> (str/split-lines (fs/readFileSync tfile "utf8"))
+                                                  (remove str/blank?)
+                                                  (mapv h/json-parse))
+                                       events (set (map #(get % "event") lines))]
+                                   (is (contains? events "stage-span"))
+                                   (is (contains? events "hop"))
+                                   (is (contains? events "tool"))
+                                   (is (contains? events "run-complete")))))
+                       (p/finally (fn []
+                                    (.close srv)
+                                    (try (fs/rmSync tmp #js {:recursive true :force true}) (catch :default _ nil))
+                                    (done))))))))))
+
+(deftest rails-dijkstra-routing-and-pruning
+  (testing "MIN_EDGE_WEIGHT floor = 0.01"
+    (is (= 0.01 (rails/expected-delay-score {:name "zero" :queue-wait-ms 0 :touch-ms 0}))))
+  (testing "exact Shortest-Expected-Delay formula"
+    (is (= 1470.0
+           (rails/expected-delay-score {:name "r1" :queue-wait-ms 120 :touch-ms 850
+                                        :error-rework-prob 0.1 :retry-backoff-ms 1000 :rework-ms 4000
+                                        :bundle-cache-cold-penalty 0}))))
+  (testing "fail-closed pruning removes open breaker, pressure >= 4, stopped, rope-closed"
+    (let [rs [{:name "ok-slow" :priority 0 :models ["m"] :agent? true :queue-wait-ms 2000 :touch-ms 1000}
+              {:name "ok-fast" :priority 5 :models ["m"] :agent? true :queue-wait-ms 50 :touch-ms 300}
+              {:name "breaker" :priority 0 :models ["m"] :agent? true :breaker-open? true :touch-ms 1}
+              {:name "pressure4" :priority 0 :models ["m"] :agent? true :pressure-level 4 :touch-ms 1}
+              {:name "stopped" :priority 0 :models ["m"] :agent? true :stopped? true :touch-ms 1}
+              {:name "rope-closed" :priority 0 :models ["m"] :agent? true :rope-release-open false :touch-ms 1}]
+          ranked (rails/rank-candidates rs)]
+      (is (= ["ok-fast" "ok-slow"] (mapv :name ranked)))))
+  (testing "static :priority fallback preserved when telemetry is absent"
+    (let [rs [{:name "b" :priority 2 :models ["m"] :agent? true}
+              {:name "a" :priority 0 :models ["m"] :agent? true}
+              {:name "c" :priority 1 :models ["m"] :agent? true}]]
+      (is (= ["a" "c" "b"] (mapv :name (rails/rank-candidates rs)))))))
+
+(deftest p2p-dijkstra-routing-and-pruning
+  (testing "MIN_EDGE_WEIGHT floor and cold-cache penalty"
+    (is (= 0.01 (p2p/peer-expected-delay {:did "d1" "load" 0})))
+    (is (= 5100.0
+           (p2p/peer-expected-delay {:did "d1" "load" 0 "profiles" [] "touch_ms" 100} "cid-1")))
+    (is (= 100.0
+           (p2p/peer-expected-delay {:did "d1" "load" 0 "profiles" [{"cid" "cid-1"}] "touch_ms" 100} "cid-1"))))
+  (testing "fail-closed peer pruning + Dijkstra ordering"
+    (let [peers [{:did "p-slow" "load" 0 "profiles" [{"cid" "c1"}] "queue_wait_ms" 4000 "touch_ms" 1000}
+                 {:did "p-fast" "load" 1 "profiles" [{"cid" "c1"}] "queue_wait_ms" 100 "touch_ms" 200}
+                 {:did "p-crit" "load" 0 "health" {"pressure_level" 4} "touch_ms" 1}
+                 {:did "p-stop" "load" 0 "stopped" true "touch_ms" 1}
+                 {:did "p-rope" "load" 0 "rope_release_open" false "touch_ms" 1}
+                 {:did "p-brk" "load" 0 "breaker_open" true "touch_ms" 1}]
+          ranked (p2p/rank-peers peers "c1")]
+      (is (= ["p-fast" "p-slow"] (mapv :did ranked)))))
+  (testing "static warm-cid + load fallback preserved when telemetry absent"
+    (let [peers [{:did "cold-0" "load" 0 "profiles" []}
+                 {:did "warm-2" "load" 2 "profiles" [{"cid" "c1"}]}
+                 {:did "warm-1" "load" 1 "profiles" [{"cid" "c1"}]}]]
+      (is (= ["warm-1" "warm-2" "cold-0"] (mapv :did (p2p/rank-peers peers "c1")))))))
+
+(deftest provider-dijkstra-hop-ranking-and-claude-invariants
+  (testing "hop Dijkstra ordering + hard pruning, preserving static order when telemetry absent"
+    (let [static-hops [{:provider "murakumo" :model "m1"}
+                       {:provider "Claude" :model "claude-sonnet"}]
+          ranked-static (provider/rank-hops static-hops)]
+      (is (= ["murakumo" "Claude"] (mapv :provider ranked-static))))
+    (let [tel-hops [{:provider "murakumo" :model "m1" :telemetry {:queue-wait-ms 5000 :touch-ms 2000}}
+                    {:provider "Claude" :model "claude-sonnet" :telemetry {:queue-wait-ms 100 :touch-ms 400}}
+                    {:provider "pruned-stop" :model "x" :stopped? true :telemetry {:touch-ms 1}}
+                    {:provider "pruned-press" :model "y" :pressure-level 4 :telemetry {:touch-ms 1}}
+                    {:provider "pruned-rope" :model "z" :rope-release-open false :telemetry {:touch-ms 1}}
+                    {:provider "pruned-brk" :model "w" :breaker-open? true :telemetry {:touch-ms 1}}]
+          ranked-tel (provider/rank-hops tel-hops)]
+      (is (= ["Claude" "murakumo"] (mapv :provider ranked-tel)))
+      (is (= 500 (:expected-delay-ms (first ranked-tel)))))))

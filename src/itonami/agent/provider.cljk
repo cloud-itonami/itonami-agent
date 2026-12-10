@@ -367,6 +367,83 @@
   (or (nil? status) (= 429 status) (<= 500 status 599)
       (re-find #"(?i)busy|capacity|timeout|aborted|transport|skipped" (str error))))
 
+(def min-edge-weight
+  "Minimum positive Dijkstra edge weight floor (0.01)."
+  0.01)
+
+(defn- hget [hop & ks]
+  (let [tel (or (:telemetry hop) (get hop "telemetry"))]
+    (reduce (fn [_ k]
+              (cond
+                (contains? hop k) (reduced (get hop k))
+                (and (map? tel) (contains? tel k)) (reduced (get tel k))
+                :else nil))
+            nil ks)))
+
+(defn hop-has-telemetry?
+  "True when a hop carries explicit Dijkstra Shortest-Expected-Delay telemetry."
+  [hop]
+  (boolean
+   (some number?
+         [(hget hop :queue-wait-ms :queueWaitMs "queue_wait_ms" "queueWaitMs")
+          (hget hop :touch-ms :touchMs "touch_ms" "touchMs")
+          (hget hop :error-rework-prob :errorReworkProb "error_rework_prob" "errorReworkProb")
+          (hget hop :retry-backoff-ms :retryBackoffMs "retry_backoff_ms" "retryBackoffMs")
+          (hget hop :rework-ms :reworkMs "rework_ms" "reworkMs")
+          (hget hop :bundle-cache-cold-penalty :bundleCacheColdPenalty "bundle_cache_cold_penalty" "bundleCacheColdPenalty")])))
+
+(defn hop-hard-pruned?
+  "Fail-closed hard pruning for provider hops: stopped, rope-closed,
+  pressure_level >= 4, or explicit inline :breaker-open? flag."
+  [hop]
+  (let [stopped? (boolean (hget hop :stopped? :stopped "stopped"))
+        rope-closed? (or (true? (hget hop :rope-closed? :ropeClosed "rope_closed" "ropeClosed"))
+                         (false? (hget hop :rope-release-open :ropeReleaseOpen "rope_release_open" "ropeReleaseOpen")))
+        explicit-breaker? (boolean (hget hop :breaker-open? :breakerOpen "breaker_open" "breakerOpen"))
+        pressure (hget hop :pressure-level :pressureLevel "pressure_level" "pressureLevel")]
+    (boolean (or stopped?
+                 rope-closed?
+                 explicit-breaker?
+                 (and (number? pressure) (>= pressure 4))))))
+
+(defn hop-eligible?
+  "True when a hop is not hard-pruned and does not have an open authority
+  circuit breaker."
+  [hop]
+  (and (not (hop-hard-pruned? hop))
+       (not (and (:authority hop) (breaker-open? (:authority hop))))))
+
+(defn hop-expected-delay
+  "Deterministic Dijkstra Shortest-Expected-Delay edge weight for a provider hop:
+    max(0.01, W_queue + T_touch + P_err_rework * (B_retry + T_rework) + bundle-cache-cold-penalty)."
+  [hop]
+  (let [w-queue (max 0 (or (hget hop :queue-wait-ms :queueWaitMs "queue_wait_ms" "queueWaitMs") 0))
+        t-touch (max 0 (or (hget hop :touch-ms :touchMs "touch_ms" "touchMs") 0))
+        p-err (min 1.0 (max 0.0 (or (hget hop :error-rework-prob :errorReworkProb "error_rework_prob" "errorReworkProb") 0.0)))
+        b-retry (max 0 (or (hget hop :retry-backoff-ms :retryBackoffMs "retry_backoff_ms" "retryBackoffMs") 0))
+        t-rework (max 0 (or (hget hop :rework-ms :reworkMs "rework_ms" "reworkMs") 0))
+        cold-pen (max 0 (or (hget hop :bundle-cache-cold-penalty :bundleCacheColdPenalty "bundle_cache_cold_penalty" "bundleCacheColdPenalty") 0))
+        raw (+ w-queue t-touch (* p-err (+ b-retry t-rework)) cold-pen)]
+    (max min-edge-weight raw)))
+
+(defn rank-hops
+  "Prune hard-ineligible hops fail-closed (stopped, rope-closed, pressure >= 4,
+  inline breaker-open?), and when telemetry is present order by deterministic
+  Dijkstra Shortest-Expected-Delay (preserving static chain order when
+  telemetry is absent). Authority file-based breakers still respect
+  `skip-parked?` unless another healthy hop exists."
+  [hops]
+  (let [indexed (map-indexed (fn [idx h] [idx h]) hops)
+        kept (filterv (fn [[_ h]] (not (hop-hard-pruned? h))) indexed)
+        use-dijkstra? (boolean (some (fn [[_ h]] (hop-has-telemetry? h)) kept))]
+    (if use-dijkstra?
+      (->> kept
+           (sort-by (fn [[idx h]] [(if (and (:authority h) (breaker-open? (:authority h))) 1 0)
+                                   (hop-expected-delay h)
+                                   idx]))
+           (mapv (fn [[_ h]] (assoc h :expected-delay-ms (hop-expected-delay h)))))
+      (mapv second kept))))
+
 (defn- parked? [hop] (boolean (and (:authority hop) (breaker-open? (:authority hop)))))
 
 (defn skip-parked?
@@ -399,26 +476,30 @@
 
 (defn- complete-round
   [hops env {:keys [deadline-ms on-hop] :as req} attempts]
-  (p/loop [[hop & more] hops attempts attempts]
-    (if (nil? hop)
-      {:err (or (last attempts) {:error "no provider configured"}) :attempts attempts}
-      (if (skip-parked? hop more)
-        ;; authority known to be down: skip at no cost, the rails behind it carry the turn
-        (p/recur more (conj attempts {:provider (:provider hop) :model (:model hop) :status nil
-                                      :error (str "skipped: authority " (:authority hop) " breaker open")}))
-      (p/let [;; Hermes cap_to_run_budget: half the run budget left (min 60 s),
-              ;; recomputed per hop — never the whole remainder, so one slow
-              ;; rail cannot outlive the run or starve the fallbacks behind it
-              hop (if deadline-ms
-                    (cap-hop-timeout hop (- deadline-ms (h/now-ms)))
-                    hop)
-              t0 (h/now-ms)
-              r (complete-hop hop env req)
-              _ (when on-hop (on-hop hop r (- (h/now-ms) t0)))
-              _ (when (:authority hop) (record-authority! (:authority hop) (:err r)))]
-        (if (:ok r)
-          (assoc r :attempts attempts)
-          (p/recur more (conj attempts (:err r)))))))))
+  (let [ranked (rank-hops hops)
+        pruned-count (- (count hops) (count ranked))]
+    (if (and (empty? ranked) (pos? pruned-count))
+      (p/resolved {:err {:error "all provider hops pruned by fail-closed health/TOC guard"} :attempts attempts})
+      (p/loop [[hop & more] ranked attempts attempts]
+        (if (nil? hop)
+          {:err (or (last attempts) {:error "no provider configured"}) :attempts attempts}
+          (if (skip-parked? hop more)
+            ;; authority known to be down: skip at no cost, the rails behind it carry the turn
+            (p/recur more (conj attempts {:provider (:provider hop) :model (:model hop) :status nil
+                                          :error (str "skipped: authority " (:authority hop) " breaker open")}))
+          (p/let [;; Hermes cap_to_run_budget: half the run budget left (min 60 s),
+                  ;; recomputed per hop — never the whole remainder, so one slow
+                  ;; rail cannot outlive the run or starve the fallbacks behind it
+                  hop (if deadline-ms
+                        (cap-hop-timeout hop (- deadline-ms (h/now-ms)))
+                        hop)
+                  t0 (h/now-ms)
+                  r (complete-hop hop env req)
+                  _ (when on-hop (on-hop hop r (- (h/now-ms) t0)))
+                  _ (when (:authority hop) (record-authority! (:authority hop) (:err r)))]
+            (if (:ok r)
+              (assoc r :attempts attempts)
+              (p/recur more (conj attempts (:err r)))))))))))
 
 (defn complete
   "Walk the chain. Resolves to {:ok resp :attempts [...]} or {:err last :attempts [...]}.
