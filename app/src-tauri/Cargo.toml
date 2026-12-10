@@ -12,5 +12,10 @@ tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 tauri = { version = "=3.0.0-alpha.6", features = [] }
 tauri-runtime-wry = "=3.0.0-alpha.6"
 serde_json = "1"
+[target.'cfg(target_os = "macos")'.dependencies]
+reqwest = { version = "=0.13.5", default-features = false }
+serde = { version = "1", features = ["derive"] }
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tauri = { version = "=3.0.0-alpha.6", features = ["test"] }
 [features]
 custom-protocol = ["tauri/custom-protocol"]
