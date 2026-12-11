@@ -12,20 +12,44 @@ import {
 } from "@osdk/maker";
 import {
   ACTIONS,
+  ACTOR_KIND_PATTERN,
+  AUTHORITY_TIER_PATTERN,
   BUFFER_COLOR_PATTERN,
   COMPLETE_RUN_STATUS_PATTERN,
+  DELIVERY_PREV_STAGE_PATTERN,
+  DELIVERY_STAGE_PATTERN,
+  DELIVERY_STATUS_PATTERN,
+  DEPLOY_EXECUTOR_KIND_PATTERN,
+  DEPLOY_PREV_STAGE_PATTERN,
+  DEPLOY_STAGE_PATTERN,
+  DEPLOY_STATUS_PATTERN,
+  DEPLOY_TARGET_KIND_PATTERN,
   GATE_STATUS_PATTERN,
   ID_PATTERN,
+  ISO_UTC_OR_EMPTY_PATTERN,
   ISO_UTC_PATTERN,
   ISSUE_KEY_PATTERN,
+  LINKED_PR_STATE_PATTERN,
+  LIVE_READBACK_STATUS_PATTERN,
   MAX_SPLIT_CHILDREN,
   MIN_EDGE_WEIGHT,
   MIN_SPLIT_CHILDREN,
+  OSDK_TS_ENTRYPOINT_PATTERN,
+  OWNED_ORG_PATTERN,
+  PR_AUTONOMY_DISPOSITION_PATTERN,
+  PR_CI_STATUS_PATTERN,
+  PR_POLICY_RULE_PATTERN,
+  PR_POLICY_VERSION_PATTERN,
+  PR_REVIEW_STATE_PATTERN,
+  REPO_ID_PATTERN,
   RUN_STATUS_PATTERN,
   SHA256_OR_EMPTY_PATTERN,
   SPAN_KIND_PATTERN,
   STAGE_PATTERN,
   WORKER_ROLE_PATTERN,
+  WORKTREE_ACTION_PATTERN,
+  WORKTREE_GC_ELIGIBILITY_PATTERN,
+  WORKTREE_STATE_PATTERN,
 } from "./toc-control-contract.mts";
 
 const string = { type: "string" } as const;
@@ -241,6 +265,170 @@ const routingDecision = defineObject({
 });
 
 // ---------------------------------------------------------------------------
+// 6 Delivery / Zero-.sh Deploy / Worktree / PR Autonomy / Org-OSDK Object Types
+// (aligned with @itonami/series-app/work-control, cloud-itonami/itonami-lib@31cad188766b)
+// ---------------------------------------------------------------------------
+
+const deliveryStageRun = defineObject({
+  apiName: "DeliveryStageRun",
+  displayName: "Delivery Stage Run",
+  pluralDisplayName: "Delivery Stage Runs",
+  primaryKeyPropertyApiName: "deliveryStageRunId",
+  titlePropertyApiName: "deliveryStageRunId",
+  properties: {
+    deliveryStageRunId: string,
+    workItemId: string,
+    repoId: string,
+    org: string,
+    branchName: string,
+    stage: string,
+    previousStage: string,
+    status: string,
+    executorKind: string,
+    entrypointPath: string,
+    worktreeId: string,
+    deployTargetId: string,
+    prPolicyRunId: string,
+    startedAt: string,
+    finishedAt: string,
+    waitMs: double,
+    touchMs: double,
+    receiptSha256: string,
+    actorId: string,
+    actorKind: string,
+    updatedAt: string,
+  },
+});
+
+const deployPipelineTarget = defineObject({
+  apiName: "DeployPipelineTarget",
+  displayName: "Deploy Pipeline Target",
+  pluralDisplayName: "Deploy Pipeline Targets",
+  primaryKeyPropertyApiName: "targetId",
+  titlePropertyApiName: "displayName",
+  properties: {
+    targetId: string,
+    displayName: string,
+    repoId: string,
+    targetOrg: string,
+    targetKind: string,
+    executorKind: string,
+    entrypointPath: string,
+    requiredPrechecksJson: string,
+    rollbackRef: string,
+    liveReadbackEndpoint: string,
+    authorityTier: string,
+    enabled: boolean,
+    updatedAt: string,
+  },
+});
+
+const deployExecutionReceipt = defineObject({
+  apiName: "DeployExecutionReceipt",
+  displayName: "Deploy Execution Receipt",
+  pluralDisplayName: "Deploy Execution Receipts",
+  primaryKeyPropertyApiName: "receiptId",
+  titlePropertyApiName: "receiptId",
+  properties: {
+    receiptId: string,
+    targetId: string,
+    deploymentId: string,
+    workItemId: string,
+    stage: string,
+    previousStage: string,
+    executorKind: string,
+    entrypointPath: string,
+    precheckPassed: boolean,
+    status: string,
+    touchMs: double,
+    waitMs: double,
+    artifactSha256: string,
+    liveReadbackStatus: string,
+    rollbackRef: string,
+    startedAt: string,
+    finishedAt: string,
+    actorId: string,
+    actorKind: string,
+  },
+});
+
+const worktreeControlRecord = defineObject({
+  apiName: "WorktreeControlRecord",
+  displayName: "Worktree Control Record",
+  pluralDisplayName: "Worktree Control Records",
+  primaryKeyPropertyApiName: "worktreeId",
+  titlePropertyApiName: "branchName",
+  properties: {
+    worktreeId: string,
+    hostId: string,
+    repoId: string,
+    org: string,
+    worktreePath: string,
+    branchName: string,
+    state: string,
+    gcEligibility: string,
+    diskKiB: integer,
+    linkedPrId: string,
+    linkedPrState: string,
+    worktreeCap: integer,
+    lastAction: string,
+    hasUncommittedChanges: boolean,
+    hasActiveSession: boolean,
+    updatedAt: string,
+  },
+});
+
+const prGovernancePolicyRun = defineObject({
+  apiName: "PrGovernancePolicyRun",
+  displayName: "PR Governance Policy Run",
+  pluralDisplayName: "PR Governance Policy Runs",
+  primaryKeyPropertyApiName: "policyRunId",
+  titlePropertyApiName: "prId",
+  properties: {
+    policyRunId: string,
+    prId: string,
+    repoId: string,
+    org: string,
+    prNumber: integer,
+    policyVersion: string,
+    matchedRule: string,
+    disposition: string,
+    requiresHumanDecision: boolean,
+    scopeExcluded: boolean,
+    mutationRequested: boolean,
+    isDraft: boolean,
+    ciStatus: string,
+    mergeable: boolean,
+    hasMergeConflicts: boolean,
+    reviewState: string,
+    hasSafetyViolation: boolean,
+    isEditorialSensitive: boolean,
+    waitingOnUpstream: boolean,
+    rationale: string,
+    evaluatedAt: string,
+  },
+});
+
+const orgOsdkAdoptionRecord = defineObject({
+  apiName: "OrgOsdkAdoptionRecord",
+  displayName: "Org OSDK Adoption Record",
+  pluralDisplayName: "Org OSDK Adoption Records",
+  primaryKeyPropertyApiName: "repoId",
+  titlePropertyApiName: "repoId",
+  properties: {
+    repoId: string,
+    org: string,
+    hasOntologyMts: boolean,
+    hasOsdkClient: boolean,
+    shellScriptCount: integer,
+    osdkDeployReady: boolean,
+    openPrCount: integer,
+    localWorktreeCount: integer,
+    updatedAt: string,
+  },
+});
+
+// ---------------------------------------------------------------------------
 // 10 Directed Links
 // ---------------------------------------------------------------------------
 
@@ -314,6 +502,35 @@ defineLink({
   manyForeignKeyProperty: "drumId",
 });
 
+// 4 Delivery / Deploy / Worktree Directed Links (14 total)
+defineLink({
+  apiName: "deploy-target-receipts",
+  one: { object: deployPipelineTarget, metadata: { apiName: "receipts", displayName: "Deploy Execution Receipts" } },
+  toMany: { object: deployExecutionReceipt, metadata: { apiName: "deployTarget", displayName: "Deploy Pipeline Target" } },
+  manyForeignKeyProperty: "targetId",
+});
+
+defineLink({
+  apiName: "work-item-delivery-stage-runs",
+  one: { object: workItem, metadata: { apiName: "deliveryStageRuns", displayName: "Delivery Stage Runs" } },
+  toMany: { object: deliveryStageRun, metadata: { apiName: "workItem", displayName: "Work Item" } },
+  manyForeignKeyProperty: "workItemId",
+});
+
+defineLink({
+  apiName: "work-item-deploy-receipts",
+  one: { object: workItem, metadata: { apiName: "deployReceipts", displayName: "Deploy Execution Receipts" } },
+  toMany: { object: deployExecutionReceipt, metadata: { apiName: "workItem", displayName: "Work Item" } },
+  manyForeignKeyProperty: "workItemId",
+});
+
+defineLink({
+  apiName: "repo-worktree-controls",
+  one: { object: orgOsdkAdoptionRecord, metadata: { apiName: "worktrees", displayName: "Worktree Control Records" } },
+  toMany: { object: worktreeControlRecord, metadata: { apiName: "repoAdoption", displayName: "Org OSDK Adoption Record" } },
+  manyForeignKeyProperty: "repoId",
+});
+
 // ---------------------------------------------------------------------------
 // Action Validation & Parameter Helpers
 // ---------------------------------------------------------------------------
@@ -365,6 +582,27 @@ function lte(left: ConditionValue, right: ConditionValue): Condition {
 
 function rule(condition: Condition, failureMessage: string): ValidationRule {
   return { condition, displayMetadata: { failureMessage, typeClasses: [] } };
+}
+
+function andAll(...conditions: Condition[]): Condition {
+  return { type: "and", and: { conditions } };
+}
+
+function orAny(...conditions: Condition[]): Condition {
+  return { type: "or", or: { conditions } };
+}
+
+function notCond(condition: Condition): Condition {
+  return { type: "not", not: { condition } };
+}
+
+function isOwnedOrgParam(parameterId: string): Condition {
+  return orAny(
+    cmp("EQUALS", paramRef(parameterId), staticString("cloud-itonami")),
+    cmp("EQUALS", paramRef(parameterId), staticString("network-awai")),
+    cmp("EQUALS", paramRef(parameterId), staticString("kotoba-lang")),
+    cmp("EQUALS", paramRef(parameterId), staticString("com-junkawasaki")),
+  );
 }
 
 type LevelValidationItem = Extract<ActionLevelValidationDefinition, readonly unknown[]>[number];
@@ -1004,5 +1242,423 @@ defineModifyObjectAction({
     rule(gte(paramRef("bufferGreenPct"), staticInt(1)), "bufferGreenPct must be >= 1."),
     rule(lte(paramRef("bufferYellowPct"), staticInt(100)), "bufferYellowPct must be <= 100."),
     rule(cmp("LESS_THAN", paramRef("bufferGreenPct"), paramRef("bufferYellowPct")), "bufferGreenPct must be < bufferYellowPct."),
+  ],
+});
+
+// ---------------------------------------------------------------------------
+// 8 Delivery / Zero-.sh Deploy / Worktree / PR Autonomy / Org-OSDK Actions
+// ---------------------------------------------------------------------------
+
+// 8. record-delivery-stage-run
+defineCreateObjectAction({
+  objectType: deliveryStageRun,
+  apiName: ACTIONS.recordDeliveryStageRun,
+  displayName: "Record Delivery Stage Run",
+  description:
+    "Record a DeliveryStageRun with zero-.sh executor enforcement, owned-org scope validation, and Touch/Wait accounting.",
+  parameterConfiguration: {
+    deliveryStageRunId: requiredText(2, 128, ID_PATTERN),
+    workItemId: requiredText(2, 128, ID_PATTERN),
+    repoId: requiredText(3, 128, REPO_ID_PATTERN),
+    org: requiredText(3, 64, OWNED_ORG_PATTERN),
+    branchName: requiredText(1, 200),
+    stage: requiredText(2, 32, DELIVERY_STAGE_PATTERN),
+    previousStage: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 32, regex: DELIVERY_PREV_STAGE_PATTERN } },
+    status: requiredText(4, 24, DELIVERY_STATUS_PATTERN),
+    executorKind: requiredText(10, 32, DEPLOY_EXECUTOR_KIND_PATTERN),
+    entrypointPath: requiredText(3, 240, OSDK_TS_ENTRYPOINT_PATTERN),
+    worktreeId: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 128 } },
+    deployTargetId: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 128 } },
+    prPolicyRunId: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 128 } },
+    startedAt: requiredText(20, 32, ISO_UTC_PATTERN),
+    finishedAt: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 32, regex: ISO_UTC_OR_EMPTY_PATTERN } },
+    waitMs: { required: true },
+    touchMs: { required: true },
+    receiptSha256: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 64, regex: SHA256_OR_EMPTY_PATTERN } },
+    actorId: requiredText(1, 128),
+    actorKind: requiredText(5, 8, ACTOR_KIND_PATTERN),
+    updatedAt: requiredText(20, 32, ISO_UTC_PATTERN),
+  },
+  actionLevelValidation: [
+    rule(isOwnedOrgParam("org"), "SCOPE_EXCLUSION_EXTERNAL_ORG: org must be an owned org."),
+    rule(cmp("EQUALS", paramRef("executorKind"), staticString("osdk-typescript")), "SHELL_EXECUTOR_FORBIDDEN: executorKind must be osdk-typescript."),
+    rule(gte(paramRef("waitMs"), staticDouble(0)), "waitMs must be non-negative."),
+    rule(gte(paramRef("touchMs"), staticDouble(0)), "touchMs must be non-negative."),
+  ],
+});
+
+// 9. register-deploy-target
+defineCreateObjectAction({
+  objectType: deployPipelineTarget,
+  apiName: ACTIONS.registerDeployTarget,
+  displayName: "Register Deploy Target",
+  description:
+    "Declare a zero-.sh OSDK deploy target (Cloudflare Workers/Pages, macOS Tauri .app, Android APK/F-Droid, Mac mini LAN node).",
+  parameterConfiguration: {
+    targetId: requiredText(2, 128, ID_PATTERN),
+    displayName: requiredText(1, 200),
+    repoId: requiredText(3, 128, REPO_ID_PATTERN),
+    targetOrg: requiredText(3, 64, OWNED_ORG_PATTERN),
+    targetKind: requiredText(6, 32, DEPLOY_TARGET_KIND_PATTERN),
+    executorKind: requiredText(10, 32, DEPLOY_EXECUTOR_KIND_PATTERN),
+    entrypointPath: requiredText(3, 240, OSDK_TS_ENTRYPOINT_PATTERN),
+    requiredPrechecksJson: requiredText(2, 2048),
+    rollbackRef: requiredText(1, 240),
+    liveReadbackEndpoint: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 512 } },
+    authorityTier: requiredText(6, 16, AUTHORITY_TIER_PATTERN),
+    enabled: { required: true },
+    updatedAt: requiredText(20, 32, ISO_UTC_PATTERN),
+  },
+  actionLevelValidation: [
+    rule(isOwnedOrgParam("targetOrg"), "SCOPE_EXCLUSION_EXTERNAL_ORG: targetOrg must be an owned org."),
+    rule(cmp("EQUALS", paramRef("executorKind"), staticString("osdk-typescript")), "SHELL_EXECUTOR_FORBIDDEN: executorKind must be osdk-typescript."),
+    rule(cmp("NOT_EQUALS", paramRef("rollbackRef"), staticString("")), "rollbackRef must be non-empty."),
+  ],
+});
+
+// 10. execute-deploy-stage
+defineAction({
+  apiName: ACTIONS.executeDeployStage,
+  displayName: "Execute Deploy Stage",
+  description:
+    "Execute and receipt an ordered zero-.sh deploy stage (precheck -> build -> verify -> deploy -> live-readback -> completed | rolled-back).",
+  status: "active",
+  parameters: [
+    pObject("deployTarget", "Deploy Pipeline Target", deployPipelineTarget.apiName),
+    pString("receiptId", "Receipt ID"),
+    pString("targetId", "Target ID"),
+    pString("deploymentId", "Deployment ID"),
+    pString("workItemId", "Work Item ID"),
+    pString("stage", "Deploy Stage"),
+    pString("previousStage", "Previous Stage"),
+    pString("executorKind", "Executor Kind"),
+    pString("entrypointPath", "Entrypoint Path"),
+    pBool("precheckPassed", "Precheck Passed"),
+    pString("status", "Status"),
+    pDouble("touchMs", "Touch Ms"),
+    pDouble("waitMs", "Wait Ms"),
+    pString("artifactSha256", "Artifact SHA-256"),
+    pString("liveReadbackStatus", "Live Readback Status"),
+    pString("rollbackRef", "Rollback Ref"),
+    pString("startedAt", "Started At"),
+    pString("finishedAt", "Finished At"),
+    pString("actorId", "Actor ID"),
+    pString("actorKind", "Actor Kind"),
+  ],
+  parameterOrdering: [
+    "deployTarget",
+    "receiptId",
+    "targetId",
+    "deploymentId",
+    "workItemId",
+    "stage",
+    "previousStage",
+    "executorKind",
+    "entrypointPath",
+    "precheckPassed",
+    "status",
+    "touchMs",
+    "waitMs",
+    "artifactSha256",
+    "liveReadbackStatus",
+    "rollbackRef",
+    "startedAt",
+    "finishedAt",
+    "actorId",
+    "actorKind",
+  ],
+  entities: {
+    affectedInterfaceTypes: [],
+    affectedObjectTypes: [deployExecutionReceipt.apiName],
+    affectedLinkTypes: ["deploy-target-receipts", "work-item-deploy-receipts"],
+    typeGroups: [],
+  },
+  rules: [
+    {
+      type: "addObjectRule",
+      addObjectRule: {
+        objectTypeId: deployExecutionReceipt.apiName,
+        propertyValues: {
+          receiptId: pv("receiptId"),
+          targetId: pv("targetId"),
+          deploymentId: pv("deploymentId"),
+          workItemId: pv("workItemId"),
+          stage: pv("stage"),
+          previousStage: pv("previousStage"),
+          executorKind: pv("executorKind"),
+          entrypointPath: pv("entrypointPath"),
+          precheckPassed: pv("precheckPassed"),
+          status: pv("status"),
+          touchMs: pv("touchMs"),
+          waitMs: pv("waitMs"),
+          artifactSha256: pv("artifactSha256"),
+          liveReadbackStatus: pv("liveReadbackStatus"),
+          rollbackRef: pv("rollbackRef"),
+          startedAt: pv("startedAt"),
+          finishedAt: pv("finishedAt"),
+          actorId: pv("actorId"),
+          actorKind: pv("actorKind"),
+        },
+        structFieldValues: {},
+      },
+    },
+  ],
+  validation: [
+    rule(cmp("EQUALS", objPropRef("deployTarget", "targetId"), paramRef("targetId")), "deployTarget targetId mismatch."),
+    rule(cmp("EQUALS", objPropRef("deployTarget", "enabled"), staticBool(true)), "DeployPipelineTarget is disabled."),
+    rule(cmp("EQUALS", objPropRef("deployTarget", "executorKind"), staticString("osdk-typescript")), "SHELL_EXECUTOR_FORBIDDEN: deployTarget must use osdk-typescript."),
+    rule(cmp("EQUALS", paramRef("executorKind"), staticString("osdk-typescript")), "SHELL_EXECUTOR_FORBIDDEN: executorKind must be osdk-typescript."),
+    rule(
+      orAny(
+        cmp("EQUALS", paramRef("stage"), staticString("precheck")),
+        cmp("EQUALS", paramRef("stage"), staticString("rolled-back")),
+        cmp("EQUALS", paramRef("precheckPassed"), staticBool(true)),
+      ),
+      "DEPLOY_PRECHECK_FAILED: non-precheck deploy stages require precheckPassed=true.",
+    ),
+    rule(
+      orAny(
+        cmp("EQUALS", paramRef("stage"), staticString("precheck")),
+        cmp("EQUALS", paramRef("stage"), staticString("rolled-back")),
+        cmp("NOT_EQUALS", paramRef("artifactSha256"), staticString("")),
+      ),
+      "ARTIFACT_SHA256_REQUIRED: build/verify/deploy/live-readback/completed stages require artifactSha256.",
+    ),
+    rule(
+      orAny(
+        cmp("NOT_EQUALS", paramRef("stage"), staticString("completed")),
+        andAll(
+          cmp("EQUALS", paramRef("status"), staticString("passed")),
+          cmp("EQUALS", paramRef("liveReadbackStatus"), staticString("healthy")),
+        ),
+      ),
+      "DEPLOY_LIVE_READBACK_UNHEALTHY: completed stage requires status='passed' and liveReadbackStatus='healthy'.",
+    ),
+    rule(
+      orAny(
+        cmp("NOT_EQUALS", paramRef("stage"), staticString("rolled-back")),
+        cmp("NOT_EQUALS", paramRef("rollbackRef"), staticString("")),
+      ),
+      "ROLLBACK_REF_REQUIRED: rolled-back stage requires non-empty rollbackRef.",
+    ),
+    rule(gte(paramRef("touchMs"), staticDouble(0)), "touchMs must be non-negative."),
+    rule(gte(paramRef("waitMs"), staticDouble(0)), "waitMs must be non-negative."),
+  ],
+});
+
+// 11. register-worktree-control
+defineCreateObjectAction({
+  objectType: worktreeControlRecord,
+  apiName: ACTIONS.registerWorktreeControl,
+  displayName: "Register Worktree Control",
+  description: "Register a local WorktreeControlRecord under TOC worktree cap governance.",
+  parameterConfiguration: {
+    worktreeId: requiredText(2, 128, ID_PATTERN),
+    hostId: requiredText(2, 64, ID_PATTERN),
+    repoId: requiredText(3, 128, REPO_ID_PATTERN),
+    org: requiredText(3, 64, OWNED_ORG_PATTERN),
+    worktreePath: requiredText(1, 512),
+    branchName: requiredText(1, 200),
+    state: requiredText(4, 16, WORKTREE_STATE_PATTERN),
+    gcEligibility: requiredText(9, 24, WORKTREE_GC_ELIGIBILITY_PATTERN),
+    diskKiB: { required: true },
+    linkedPrId: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 128 } },
+    linkedPrState: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 16, regex: LINKED_PR_STATE_PATTERN } },
+    worktreeCap: { required: true },
+    lastAction: requiredText(4, 16, WORKTREE_ACTION_PATTERN),
+    hasUncommittedChanges: { required: true },
+    hasActiveSession: { required: true },
+    updatedAt: requiredText(20, 32, ISO_UTC_PATTERN),
+  },
+  actionLevelValidation: [
+    rule(isOwnedOrgParam("org"), "SCOPE_EXCLUSION_EXTERNAL_ORG: org must be an owned org."),
+    rule(gte(paramRef("diskKiB"), staticInt(0)), "diskKiB must be non-negative."),
+    rule(gte(paramRef("worktreeCap"), staticInt(1)), "worktreeCap must be >= 1."),
+    rule(
+      orAny(
+        andAll(
+          cmp("NOT_EQUALS", paramRef("lastAction"), staticString("reclaim")),
+          cmp("NOT_EQUALS", paramRef("lastAction"), staticString("prune")),
+          cmp("NOT_EQUALS", paramRef("state"), staticString("reclaimed")),
+          cmp("NOT_EQUALS", paramRef("gcEligibility"), staticString("reclaimed")),
+        ),
+        andAll(
+          cmp("EQUALS", paramRef("hasUncommittedChanges"), staticBool(false)),
+          cmp("EQUALS", paramRef("hasActiveSession"), staticBool(false)),
+        ),
+      ),
+      "WORKTREE_RECLAIM_FORBIDDEN: cannot register a dirty or active worktree as reclaimed.",
+    ),
+  ],
+});
+
+// 12. record-worktree-action (modify existing WorktreeControlRecord with fail-closed dirty/active reclaim guard)
+const isReclaimAttempt = orAny(
+  cmp("EQUALS", paramRef("lastAction"), staticString("reclaim")),
+  cmp("EQUALS", paramRef("lastAction"), staticString("prune")),
+  cmp("EQUALS", paramRef("state"), staticString("reclaimed")),
+  cmp("EQUALS", paramRef("gcEligibility"), staticString("reclaimed")),
+);
+
+defineModifyObjectAction({
+  objectType: worktreeControlRecord,
+  apiName: ACTIONS.recordWorktreeAction,
+  displayName: "Record Worktree Action",
+  description:
+    "Update WorktreeControlRecord lifecycle state and fail closed when attempting to reclaim dirty, active, or protected worktrees.",
+  excludedProperties: ["hostId", "repoId", "org", "worktreePath", "branchName"],
+  parameterConfiguration: {
+    state: requiredText(4, 16, WORKTREE_STATE_PATTERN),
+    gcEligibility: requiredText(9, 24, WORKTREE_GC_ELIGIBILITY_PATTERN),
+    diskKiB: { required: true },
+    linkedPrId: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 128 } },
+    linkedPrState: { required: true, allowedValues: { type: "text", minLength: 0, maxLength: 16, regex: LINKED_PR_STATE_PATTERN } },
+    worktreeCap: { required: true },
+    lastAction: requiredText(4, 16, WORKTREE_ACTION_PATTERN),
+    hasUncommittedChanges: { required: true },
+    hasActiveSession: { required: true },
+    updatedAt: requiredText(20, 32, ISO_UTC_PATTERN),
+  },
+  actionLevelValidation: [
+    rule(gte(paramRef("diskKiB"), staticInt(0)), "diskKiB must be non-negative."),
+    rule(gte(paramRef("worktreeCap"), staticInt(1)), "worktreeCap must be >= 1."),
+    rule(
+      orAny(
+        notCond(isReclaimAttempt),
+        andAll(
+          cmp("NOT_EQUALS", objPropRef(MODIFY_OBJECT_PARAMETER, "state"), staticString("dirty")),
+          cmp("NOT_EQUALS", objPropRef(MODIFY_OBJECT_PARAMETER, "state"), staticString("active")),
+          cmp("EQUALS", objPropRef(MODIFY_OBJECT_PARAMETER, "hasUncommittedChanges"), staticBool(false)),
+          cmp("EQUALS", objPropRef(MODIFY_OBJECT_PARAMETER, "hasActiveSession"), staticBool(false)),
+          cmp("NOT_EQUALS", objPropRef(MODIFY_OBJECT_PARAMETER, "gcEligibility"), staticString("protected-dirty")),
+          cmp("NOT_EQUALS", objPropRef(MODIFY_OBJECT_PARAMETER, "gcEligibility"), staticString("protected-active")),
+          cmp("NOT_EQUALS", objPropRef(MODIFY_OBJECT_PARAMETER, "gcEligibility"), staticString("protected-primary")),
+          cmp("EQUALS", paramRef("hasUncommittedChanges"), staticBool(false)),
+          cmp("EQUALS", paramRef("hasActiveSession"), staticBool(false)),
+        ),
+      ),
+      "WORKTREE_RECLAIM_FORBIDDEN: dirty, active, or protected worktrees cannot be reclaimed.",
+    ),
+  ],
+});
+
+// 13. evaluate-pr-autonomy
+defineCreateObjectAction({
+  objectType: prGovernancePolicyRun,
+  apiName: ACTIONS.evaluatePrAutonomy,
+  displayName: "Evaluate PR Autonomy",
+  description:
+    "Record an autonomous-pr-policy-v1 (P0..P10) PR governance run with fail-closed ScopeExclusionPolicy and requiresHumanDecision=false.",
+  parameterConfiguration: {
+    policyRunId: requiredText(2, 128, ID_PATTERN),
+    prId: requiredText(2, 160),
+    repoId: requiredText(3, 128, REPO_ID_PATTERN),
+    org: requiredText(2, 64),
+    prNumber: { required: true },
+    policyVersion: requiredText(10, 32, PR_POLICY_VERSION_PATTERN),
+    matchedRule: requiredText(2, 4, PR_POLICY_RULE_PATTERN),
+    disposition: requiredText(8, 32, PR_AUTONOMY_DISPOSITION_PATTERN),
+    requiresHumanDecision: { required: true },
+    scopeExcluded: { required: true },
+    mutationRequested: { required: true },
+    isDraft: { required: true },
+    ciStatus: requiredText(5, 16, PR_CI_STATUS_PATTERN),
+    mergeable: { required: true },
+    hasMergeConflicts: { required: true },
+    reviewState: requiredText(4, 24, PR_REVIEW_STATE_PATTERN),
+    hasSafetyViolation: { required: true },
+    isEditorialSensitive: { required: true },
+    waitingOnUpstream: { required: true },
+    rationale: requiredText(3, 512),
+    evaluatedAt: requiredText(20, 32, ISO_UTC_PATTERN),
+  },
+  actionLevelValidation: [
+    rule(
+      cmp("EQUALS", paramRef("policyVersion"), staticString("autonomous-pr-policy-v1")),
+      "policyVersion must be autonomous-pr-policy-v1.",
+    ),
+    rule(
+      cmp("EQUALS", paramRef("requiresHumanDecision"), staticBool(false)),
+      "REQUIRES_HUMAN_DECISION_FORBIDDEN: autonomous-pr-policy-v1 strictly forbids requiresHumanDecision=true.",
+    ),
+    rule(
+      orAny(
+        isOwnedOrgParam("org"),
+        andAll(
+          cmp("EQUALS", paramRef("matchedRule"), staticString("P0")),
+          cmp("EQUALS", paramRef("disposition"), staticString("deny-external")),
+          cmp("EQUALS", paramRef("scopeExcluded"), staticBool(true)),
+          cmp("EQUALS", paramRef("mutationRequested"), staticBool(false)),
+        ),
+      ),
+      "SCOPE_EXCLUSION_EXTERNAL_ORG_MUTATION_DENIED: external-org PRs must be P0 deny-external with scopeExcluded=true and mutationRequested=false.",
+    ),
+    rule(
+      orAny(
+        notCond(isOwnedOrgParam("org")),
+        cmp("EQUALS", paramRef("scopeExcluded"), staticBool(false)),
+      ),
+      "SCOPE_EXCLUSION_FLAG_MISMATCH: owned-org PRs must have scopeExcluded=false.",
+    ),
+    rule(
+      orAny(
+        cmp("EQUALS", paramRef("mutationRequested"), staticBool(false)),
+        orAny(
+          cmp("EQUALS", paramRef("disposition"), staticString("auto-merge")),
+          cmp("EQUALS", paramRef("disposition"), staticString("auto-undraft-and-merge")),
+          cmp("EQUALS", paramRef("disposition"), staticString("auto-remediate")),
+        ),
+      ),
+      "PR_MUTATION_NOT_ALLOWED_FOR_DISPOSITION: mutationRequested=true is only allowed for auto-merge, auto-undraft-and-merge, or auto-remediate.",
+    ),
+    rule(gte(paramRef("prNumber"), staticInt(0)), "prNumber must be non-negative."),
+  ],
+});
+
+// 14. upsert-org-osdk-adoption (create OrgOsdkAdoptionRecord)
+defineCreateObjectAction({
+  objectType: orgOsdkAdoptionRecord,
+  apiName: ACTIONS.upsertOrgOsdkAdoption,
+  displayName: "Upsert Org OSDK Adoption",
+  description: "Register repository-level OSDK adoption metrics across cloud-itonami and network-awai.",
+  parameterConfiguration: {
+    repoId: requiredText(3, 128, REPO_ID_PATTERN),
+    org: requiredText(3, 64, OWNED_ORG_PATTERN),
+    hasOntologyMts: { required: true },
+    hasOsdkClient: { required: true },
+    shellScriptCount: { required: true },
+    osdkDeployReady: { required: true },
+    openPrCount: { required: true },
+    localWorktreeCount: { required: true },
+    updatedAt: requiredText(20, 32, ISO_UTC_PATTERN),
+  },
+  actionLevelValidation: [
+    rule(isOwnedOrgParam("org"), "SCOPE_EXCLUSION_EXTERNAL_ORG: org must be an owned org."),
+    rule(gte(paramRef("shellScriptCount"), staticInt(0)), "shellScriptCount must be non-negative."),
+    rule(gte(paramRef("openPrCount"), staticInt(0)), "openPrCount must be non-negative."),
+    rule(gte(paramRef("localWorktreeCount"), staticInt(0)), "localWorktreeCount must be non-negative."),
+  ],
+});
+
+// 15. update-org-osdk-adoption (modify existing OrgOsdkAdoptionRecord)
+defineModifyObjectAction({
+  objectType: orgOsdkAdoptionRecord,
+  apiName: ACTIONS.updateOrgOsdkAdoption,
+  displayName: "Update Org OSDK Adoption",
+  description: "Update repository-level OSDK adoption metrics across cloud-itonami and network-awai.",
+  excludedProperties: ["org"],
+  parameterConfiguration: {
+    hasOntologyMts: { required: true },
+    hasOsdkClient: { required: true },
+    shellScriptCount: { required: true },
+    osdkDeployReady: { required: true },
+    openPrCount: { required: true },
+    localWorktreeCount: { required: true },
+    updatedAt: requiredText(20, 32, ISO_UTC_PATTERN),
+  },
+  actionLevelValidation: [
+    rule(gte(paramRef("shellScriptCount"), staticInt(0)), "shellScriptCount must be non-negative."),
+    rule(gte(paramRef("openPrCount"), staticInt(0)), "openPrCount must be non-negative."),
+    rule(gte(paramRef("localWorktreeCount"), staticInt(0)), "localWorktreeCount must be non-negative."),
   ],
 });
