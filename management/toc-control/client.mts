@@ -6,19 +6,43 @@ import {
   completeExecutionRun,
   ComputeNode,
   decomposeWorkItem,
+  DeliveryStageRun,
+  DeployExecutionReceipt,
+  DeployPipelineTarget,
   estimateAndGateWorkItem,
+  evaluatePrAutonomy,
+  executeDeployStage,
   ExecutionRun,
   InferenceRail,
+  OrgOsdkAdoptionRecord,
+  PrGovernancePolicyRun,
   rebalanceTocDrum,
+  recordDeliveryStageRun,
   recordStageTransition,
+  recordWorktreeAction,
+  registerDeployTarget,
+  registerWorktreeControl,
   RoutingDecision,
   StageEstimateBaseline,
   StageTransition,
   TocConstraintDrum,
+  updateOrgOsdkAdoption,
   updateRailAndNodeTelemetry,
+  upsertOrgOsdkAdoption,
   WorkerProfile,
   WorkItem,
+  WorktreeControlRecord,
 } from "./.generated/sdk/dist/index.js";
+import {
+  evaluatePrAutonomyPolicy,
+  validateDeployStageTransition,
+  validateWorktreeAllocationCap,
+  type DeployStage,
+  type PrGovernanceInput,
+  type WorktreeGcEligibility,
+  type WorktreeSnapshotInput,
+  type WorktreeState,
+} from "./delivery-control.mts";
 import { ACTIONS, ALLOWED_ACTION_API_NAMES, MIN_EDGE_WEIGHT, STAGE_PATTERN, matches } from "./toc-control-contract.mts";
 
 export class TocControlFailure extends Error {
@@ -460,6 +484,378 @@ export function createTocControlClient(options: TocControlClientOptions) {
       });
     },
 
+    async recordDeliveryStageRun(params: {
+      deliveryStageRunId: string;
+      workItemId: string;
+      repoId: string;
+      org: string;
+      branchName: string;
+      stage: string;
+      previousStage?: string;
+      status: string;
+      executorKind: string;
+      entrypointPath: string;
+      worktreeId?: string;
+      deployTargetId?: string;
+      prPolicyRunId?: string;
+      startedAt: string;
+      finishedAt?: string;
+      waitMs: number;
+      touchMs: number;
+      receiptSha256?: string;
+      actorId: string;
+      actorKind: string;
+      updatedAt: string;
+    }) {
+      const normalized = {
+        ...params,
+        previousStage: params.previousStage ?? "",
+        worktreeId: params.worktreeId ?? "",
+        deployTargetId: params.deployTargetId ?? "",
+        prPolicyRunId: params.prPolicyRunId ?? "",
+        finishedAt: params.finishedAt ?? "",
+        receiptSha256: params.receiptSha256 ?? "",
+      };
+      return applyTwoPhase(recordDeliveryStageRun, normalized, async () => {
+        const row = await sdk(DeliveryStageRun).fetchOne(params.deliveryStageRunId);
+        if (row.deliveryStageRunId !== params.deliveryStageRunId || row.stage !== params.stage || row.status !== params.status) {
+          throw new TocControlFailure("readback-mismatch", "DeliveryStageRun readback mismatch");
+        }
+        return row;
+      });
+    },
+
+    async registerDeployTarget(params: {
+      targetId: string;
+      displayName: string;
+      repoId: string;
+      targetOrg: string;
+      targetKind: string;
+      executorKind: string;
+      entrypointPath: string;
+      requiredPrechecksJson: string;
+      rollbackRef: string;
+      liveReadbackEndpoint?: string;
+      authorityTier: string;
+      enabled: boolean;
+      updatedAt: string;
+    }) {
+      const normalized = {
+        ...params,
+        liveReadbackEndpoint: params.liveReadbackEndpoint ?? "",
+      };
+      return applyTwoPhase(registerDeployTarget, normalized, async () => {
+        const row = await sdk(DeployPipelineTarget).fetchOne(params.targetId);
+        if (row.targetId !== params.targetId || row.executorKind !== params.executorKind) {
+          throw new TocControlFailure("readback-mismatch", "DeployPipelineTarget readback mismatch");
+        }
+        return row;
+      });
+    },
+
+    async executeDeployStage(params: {
+      deployTarget: string;
+      receiptId: string;
+      targetId: string;
+      deploymentId: string;
+      workItemId: string;
+      stage: string;
+      previousStage?: string;
+      executorKind: string;
+      entrypointPath: string;
+      precheckPassed: boolean;
+      status: string;
+      touchMs: number;
+      waitMs: number;
+      artifactSha256?: string;
+      liveReadbackStatus: string;
+      rollbackRef?: string;
+      startedAt: string;
+      finishedAt: string;
+      actorId: string;
+      actorKind: string;
+    }) {
+      const normalized = {
+        ...params,
+        previousStage: params.previousStage ?? "",
+        artifactSha256: params.artifactSha256 ?? "",
+        rollbackRef: params.rollbackRef ?? "",
+      };
+
+      // Enforce ordered predecessor & prior-precheck invariants against existing target receipts
+      let targetEntrypointPath: string | undefined;
+      let targetRollbackRef: string | undefined;
+      let existingReceipts: Array<{ stage: string; status: string; precheckPassed: boolean }> = [];
+      try {
+        const targetObj = await sdk(DeployPipelineTarget).fetchOne(params.targetId);
+        targetEntrypointPath = targetObj.entrypointPath;
+        targetRollbackRef = targetObj.rollbackRef;
+        const page = await targetObj.$link.receipts.fetchPage();
+        existingReceipts = page.data
+          .filter((r) => r.deploymentId === params.deploymentId)
+          .map((r) => ({
+            stage: String(r.stage ?? ""),
+            status: String(r.status ?? ""),
+            precheckPassed: Boolean(r.precheckPassed),
+          }));
+      } catch {
+        // Target lookup errors will fail closed during VALIDATE_ONLY
+      }
+
+      if (targetEntrypointPath !== undefined) {
+        const transitionCheck = validateDeployStageTransition({
+          stage: params.stage as DeployStage,
+          previousStage: normalized.previousStage,
+          executorKind: params.executorKind,
+          entrypointPath: params.entrypointPath,
+          targetEntrypointPath,
+          precheckPassed: params.precheckPassed,
+          status: params.status as "passed" | "failed" | "rolled-back",
+          liveReadbackStatus: params.liveReadbackStatus as "pending" | "healthy" | "degraded" | "failed" | "rolled-back",
+          artifactSha256: normalized.artifactSha256,
+          rollbackRef: normalized.rollbackRef,
+          targetRollbackRef,
+          existingReceipts,
+        });
+        if (!transitionCheck.ok) {
+          // Run VALIDATE_ONLY when executor/criteria itself fails, or fail closed with structured code
+          if (
+            transitionCheck.code === "DEPLOY_STAGE_OUT_OF_ORDER" ||
+            transitionCheck.code === "DEPLOY_PREDECESSOR_NOT_PASSED" ||
+            transitionCheck.code === "DEPLOY_PRECHECK_FAILED"
+          ) {
+            throw new TocControlFailure(
+              "deploy-stage-transition-refused",
+              `${transitionCheck.code}: ${transitionCheck.reasons.join(" ")}`,
+              transitionCheck,
+            );
+          }
+        }
+      }
+
+      return applyTwoPhase(executeDeployStage, normalized, async () => {
+        const row = await sdk(DeployExecutionReceipt).fetchOne(params.receiptId);
+        if (row.receiptId !== params.receiptId || row.stage !== params.stage || row.status !== params.status) {
+          throw new TocControlFailure("readback-mismatch", "DeployExecutionReceipt readback mismatch");
+        }
+        return row;
+      });
+    },
+
+    async registerWorktreeControl(params: {
+      worktreeId: string;
+      hostId: string;
+      repoId: string;
+      org: string;
+      worktreePath: string;
+      branchName: string;
+      state: string;
+      gcEligibility: string;
+      diskKiB: number;
+      linkedPrId?: string;
+      linkedPrState?: string;
+      worktreeCap: number;
+      lastAction: string;
+      hasUncommittedChanges: boolean;
+      hasActiveSession: boolean;
+      updatedAt: string;
+    }) {
+      if (params.lastAction === "allocate") {
+        const existingPage = await sdk(WorktreeControlRecord).fetchPage({ $pageSize: 200 });
+        const snapshots: WorktreeSnapshotInput[] = existingPage.data.map((r) => ({
+          worktreeId: r.worktreeId,
+          hostId: String(r.hostId ?? ""),
+          repoId: String(r.repoId ?? ""),
+          org: String(r.org ?? ""),
+          worktreePath: String(r.worktreePath ?? ""),
+          branchName: String(r.branchName ?? ""),
+          state: String(r.state ?? "clean") as WorktreeState,
+          gcEligibility: String(r.gcEligibility ?? "protected-primary") as WorktreeGcEligibility,
+          diskKiB: Number(r.diskKiB ?? 0),
+          linkedPrId: String(r.linkedPrId ?? ""),
+          worktreeCap: Number(r.worktreeCap ?? params.worktreeCap),
+          hasUncommittedChanges: Boolean(r.hasUncommittedChanges),
+          hasActiveSession: Boolean(r.hasActiveSession),
+        }));
+        const capCheck = validateWorktreeAllocationCap(snapshots, {
+          hostId: params.hostId,
+          worktreeCap: params.worktreeCap,
+        });
+        if (!capCheck.ok) {
+          throw new TocControlFailure("worktree-cap-exceeded", capCheck.reasons.join(" "), capCheck);
+        }
+      }
+
+      const normalized = {
+        ...params,
+        linkedPrId: params.linkedPrId ?? "",
+        linkedPrState: params.linkedPrState ?? "",
+      };
+      return applyTwoPhase(registerWorktreeControl, normalized, async () => {
+        const row = await sdk(WorktreeControlRecord).fetchOne(params.worktreeId);
+        if (row.worktreeId !== params.worktreeId || row.state !== params.state) {
+          throw new TocControlFailure("readback-mismatch", "WorktreeControlRecord readback mismatch");
+        }
+        return row;
+      });
+    },
+
+    async recordWorktreeAction(params: {
+      objectToModifyParameter: string;
+      state: string;
+      gcEligibility: string;
+      diskKiB: number;
+      linkedPrId?: string;
+      linkedPrState?: string;
+      worktreeCap: number;
+      lastAction: string;
+      hasUncommittedChanges: boolean;
+      hasActiveSession: boolean;
+      updatedAt: string;
+    }) {
+      const normalized = {
+        ...params,
+        linkedPrId: params.linkedPrId ?? "",
+        linkedPrState: params.linkedPrState ?? "",
+      };
+      return applyTwoPhase(recordWorktreeAction, normalized, async () => {
+        const row = await sdk(WorktreeControlRecord).fetchOne(params.objectToModifyParameter);
+        if (row.state !== params.state || row.lastAction !== params.lastAction) {
+          throw new TocControlFailure("readback-mismatch", "WorktreeControlRecord readback mismatch after action");
+        }
+        return row;
+      });
+    },
+
+    async evaluatePrAutonomy(params: {
+      policyRunId: string;
+      prId: string;
+      repoId: string;
+      org: string;
+      prNumber: number;
+      policyVersion: string;
+      matchedRule: string;
+      disposition: string;
+      requiresHumanDecision: boolean;
+      scopeExcluded: boolean;
+      mutationRequested: boolean;
+      isDraft: boolean;
+      ciStatus: string;
+      mergeable: boolean;
+      hasMergeConflicts: boolean;
+      reviewState: string;
+      hasSafetyViolation: boolean;
+      isEditorialSensitive: boolean;
+      waitingOnUpstream: boolean;
+      rationale: string;
+      evaluatedAt: string;
+    }) {
+      return applyTwoPhase(evaluatePrAutonomy, params, async () => {
+        const row = await sdk(PrGovernancePolicyRun).fetchOne(params.policyRunId);
+        if (
+          row.policyRunId !== params.policyRunId ||
+          row.disposition !== params.disposition ||
+          row.requiresHumanDecision !== false
+        ) {
+          throw new TocControlFailure("readback-mismatch", "PrGovernancePolicyRun readback mismatch");
+        }
+        return row;
+      });
+    },
+
+    async evaluateAndRecordPrAutonomy(
+      params: PrGovernanceInput & {
+        policyRunId: string;
+        mutationRequested?: boolean;
+        evaluatedAt: string;
+      },
+    ) {
+      const evaluation = evaluatePrAutonomyPolicy(params);
+      const receipt = await applyTwoPhase(
+        evaluatePrAutonomy,
+        {
+          policyRunId: params.policyRunId,
+          prId: params.prId,
+          repoId: params.repoId,
+          org: evaluation.org,
+          prNumber: params.prNumber ?? 0,
+          policyVersion: evaluation.policyVersion,
+          matchedRule: evaluation.matchedRule,
+          disposition: evaluation.disposition,
+          requiresHumanDecision: false,
+          scopeExcluded: evaluation.scopeExcluded,
+          mutationRequested: params.mutationRequested ?? evaluation.mutationAllowed,
+          isDraft: params.isDraft,
+          ciStatus: params.ciStatus,
+          mergeable: params.mergeable,
+          hasMergeConflicts: params.hasMergeConflicts,
+          reviewState: params.reviewState,
+          hasSafetyViolation: Boolean(params.hasSafetyViolation || params.hasSecretLeak || params.isDestructiveChange),
+          isEditorialSensitive: Boolean(params.isEditorialSensitive),
+          waitingOnUpstream: Boolean(params.waitingOnUpstream),
+          rationale: evaluation.rationale,
+          evaluatedAt: params.evaluatedAt,
+        },
+        async () => {
+          const row = await sdk(PrGovernancePolicyRun).fetchOne(params.policyRunId);
+          if (row.policyRunId !== params.policyRunId || row.requiresHumanDecision !== false) {
+            throw new TocControlFailure("readback-mismatch", "PrGovernancePolicyRun readback mismatch");
+          }
+          return row;
+        },
+      );
+      return { evaluation, receipt };
+    },
+
+    async upsertOrgOsdkAdoption(params: {
+      repoId: string;
+      org: string;
+      hasOntologyMts: boolean;
+      hasOsdkClient: boolean;
+      shellScriptCount: number;
+      osdkDeployReady: boolean;
+      openPrCount: number;
+      localWorktreeCount: number;
+      updatedAt: string;
+    }) {
+      let exists = false;
+      try {
+        await sdk(OrgOsdkAdoptionRecord).fetchOne(params.repoId);
+        exists = true;
+      } catch {
+        exists = false;
+      }
+      if (exists) {
+        return applyTwoPhase(
+          updateOrgOsdkAdoption,
+          {
+            objectToModifyParameter: params.repoId,
+            hasOntologyMts: params.hasOntologyMts,
+            hasOsdkClient: params.hasOsdkClient,
+            shellScriptCount: params.shellScriptCount,
+            osdkDeployReady: params.osdkDeployReady,
+            openPrCount: params.openPrCount,
+            localWorktreeCount: params.localWorktreeCount,
+            updatedAt: params.updatedAt,
+          },
+          async () => {
+            const row = await sdk(OrgOsdkAdoptionRecord).fetchOne(params.repoId);
+            if (row.repoId !== params.repoId || row.shellScriptCount !== params.shellScriptCount) {
+              throw new TocControlFailure("readback-mismatch", "OrgOsdkAdoptionRecord readback mismatch after update");
+            }
+            return row;
+          },
+        );
+      }
+      return applyTwoPhase(upsertOrgOsdkAdoption, params, async () => {
+        const row = await sdk(OrgOsdkAdoptionRecord).fetchOne(params.repoId);
+        if (row.repoId !== params.repoId || row.org !== params.org) {
+          throw new TocControlFailure("readback-mismatch", "OrgOsdkAdoptionRecord readback mismatch after create");
+        }
+        return row;
+      });
+    },
+
     objects: {
       WorkItem: () => sdk(WorkItem),
       StageTransition: () => sdk(StageTransition),
@@ -470,9 +866,17 @@ export function createTocControlClient(options: TocControlClientOptions) {
       TocConstraintDrum: () => sdk(TocConstraintDrum),
       ExecutionRun: () => sdk(ExecutionRun),
       RoutingDecision: () => sdk(RoutingDecision),
+      DeliveryStageRun: () => sdk(DeliveryStageRun),
+      DeployPipelineTarget: () => sdk(DeployPipelineTarget),
+      DeployExecutionReceipt: () => sdk(DeployExecutionReceipt),
+      WorktreeControlRecord: () => sdk(WorktreeControlRecord),
+      PrGovernancePolicyRun: () => sdk(PrGovernancePolicyRun),
+      OrgOsdkAdoptionRecord: () => sdk(OrgOsdkAdoptionRecord),
     },
   };
 }
+
+export type TocControlClient = ReturnType<typeof createTocControlClient>;
 
 /**
  * Bridge helper: format a loop.cljk JSONL telemetry span record into a

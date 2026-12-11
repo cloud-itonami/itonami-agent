@@ -7,7 +7,8 @@
   "scripts": {
     "generate": "node generate.mts",
     "check": "tsc -p tsconfig.json",
-    "test": "node --test integration.test.mts"
+    "test": "node --test delivery-control.test.mts integration.test.mts",
+    "cli": "node cli.mts"
   },
   "dependencies": {
     "@osdk/api": "2.95.0",

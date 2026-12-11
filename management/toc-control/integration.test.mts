@@ -14,6 +14,8 @@ import {
   TocControlFailure,
   validateBearerToken,
 } from "./client.mts";
+import { DEPLOY_EXECUTOR_KIND, PR_POLICY_VERSION } from "./delivery-control.mts";
+import { advanceEngineeringLifecycle } from "./lifecycle-controller.mts";
 import {
   ACTIONS,
   MIN_EDGE_WEIGHT,
@@ -95,11 +97,11 @@ test("TOC + Dijkstra operational OSDK full lifecycle on isolated Yataverse Found
 
   assert.equal(model.rid, ontologyRid);
   assert.equal(model.rid, $ontologyRid);
-  assert.equal(Object.keys(model.objectTypes).length, 9);
-  assert.equal(Object.keys(model.actionTypes).length, 7);
-  // 10 directed one-to-many link definitions produce 20 traversal sides.
+  assert.equal(Object.keys(model.objectTypes).length, 15);
+  assert.equal(Object.keys(model.actionTypes).length, 15);
+  // 14 directed one-to-many link definitions produce 28 traversal sides.
   const distinctLinkIds = new Set(model.links.map((l: { linkTypeId: string }) => l.linkTypeId));
-  assert.equal(distinctLinkIds.size, 10);
+  assert.equal(distinctLinkIds.size, 14);
 
   const evidenceRoot = process.env.ITONAMI_TOC_TEST_OUTPUT ?? tmpdir();
   await mkdir(evidenceRoot, { recursive: true });
@@ -718,10 +720,458 @@ test("TOC + Dijkstra operational OSDK full lifecycle on isolated Yataverse Found
     assert.equal(baselines.length, 1);
     assert.equal(baselines[0].baselineId, "base-implement-muse");
 
+    // -----------------------------------------------------------------------
+    // 8..15. Delivery, Zero-.sh Deploy, Worktree GC, PR Autonomy, Org OSDK
+    // -----------------------------------------------------------------------
+    const deploySha = "b".repeat(64);
+
+    // 8. OrgOsdkAdoptionRecord: external org mithril-lang fails VALIDATE_ONLY
+    await assert.rejects(
+      () =>
+        client.upsertOrgOsdkAdoption({
+          repoId: "mithril-lang/mithril",
+          org: "mithril-lang",
+          hasOntologyMts: false,
+          hasOsdkClient: false,
+          shellScriptCount: 2,
+          osdkDeployReady: false,
+          openPrCount: 0,
+          localWorktreeCount: 0,
+          updatedAt: doneAt,
+        }),
+      (err: unknown) => err instanceof TocControlFailure && err.code === "action-validation-refused",
+    );
+
+    const adoptionCreate = await client.upsertOrgOsdkAdoption({
+      repoId: "cloud-itonami/itonami-agent",
+      org: "cloud-itonami",
+      hasOntologyMts: true,
+      hasOsdkClient: true,
+      shellScriptCount: 1,
+      osdkDeployReady: false,
+      openPrCount: 1,
+      localWorktreeCount: 2,
+      updatedAt: doneAt,
+    });
+    assert.equal(adoptionCreate.readback.repoId, "cloud-itonami/itonami-agent");
+
+    // Update existing OrgOsdkAdoptionRecord (exercises update-org-osdk-adoption)
+    const adoptionUpdate = await client.upsertOrgOsdkAdoption({
+      repoId: "cloud-itonami/itonami-agent",
+      org: "cloud-itonami",
+      hasOntologyMts: true,
+      hasOsdkClient: true,
+      shellScriptCount: 0,
+      osdkDeployReady: true,
+      openPrCount: 1,
+      localWorktreeCount: 2,
+      updatedAt: doneAt,
+    });
+    assert.equal(adoptionUpdate.readback.shellScriptCount, 0);
+    assert.equal(adoptionUpdate.readback.osdkDeployReady, true);
+
+    // 9. DeployPipelineTarget: .sh deploy entrypoint fails VALIDATE_ONLY with zero writes
+    await assert.rejects(
+      () =>
+        client.registerDeployTarget({
+          targetId: "deploy-bad-sh",
+          displayName: "Bad Shell Deploy",
+          repoId: "cloud-itonami/itonami-agent",
+          targetOrg: "cloud-itonami",
+          targetKind: "cloudflare-workers",
+          executorKind: DEPLOY_EXECUTOR_KIND,
+          entrypointPath: "scripts/deploy.sh",
+          requiredPrechecksJson: JSON.stringify(["pnpm test"]),
+          rollbackRef: "v1.0.0",
+          authorityTier: "L2-auto",
+          enabled: true,
+          updatedAt: doneAt,
+        }),
+      (err: unknown) => err instanceof TocControlFailure && err.code === "action-validation-refused",
+    );
+    assert.equal(store.get("DeployPipelineTarget", "deploy-bad-sh"), undefined);
+
+    const deployTarget = await client.registerDeployTarget({
+      targetId: "deploy-cf-itonami",
+      displayName: "Itonami Agent CF Worker",
+      repoId: "cloud-itonami/itonami-agent",
+      targetOrg: "cloud-itonami",
+      targetKind: "cloudflare-workers",
+      executorKind: DEPLOY_EXECUTOR_KIND,
+      entrypointPath: "ops/deploy-worker.mts",
+      requiredPrechecksJson: JSON.stringify(["pnpm check", "pnpm test"]),
+      rollbackRef: "git:c7cd3da",
+      liveReadbackEndpoint: "https://itonami.example.invalid/healthz",
+      authorityTier: "L2-auto",
+      enabled: true,
+      updatedAt: doneAt,
+    });
+    assert.equal(deployTarget.readback.targetId, "deploy-cf-itonami");
+
+    // 10. WorktreeControlRecord: register clean + dirty + active, refuse dirty/active reclaim, enforce cap
+    await client.registerWorktreeControl({
+      worktreeId: "wt-clean-merged",
+      hostId: "21mbp",
+      repoId: "cloud-itonami/itonami-agent",
+      org: "cloud-itonami",
+      worktreePath: "/wt/clean-merged",
+      branchName: "feat/merged-pr",
+      state: "clean",
+      gcEligibility: "eligible-merged",
+      diskKiB: 250_000,
+      linkedPrId: "cloud-itonami/itonami-agent#34",
+      linkedPrState: "merged",
+      worktreeCap: 2,
+      lastAction: "register",
+      hasUncommittedChanges: false,
+      hasActiveSession: false,
+      updatedAt: doneAt,
+    });
+    await client.registerWorktreeControl({
+      worktreeId: "wt-dirty-wip",
+      hostId: "21mbp",
+      repoId: "cloud-itonami/itonami-agent",
+      org: "cloud-itonami",
+      worktreePath: "/wt/dirty-wip",
+      branchName: "wip/uncommitted",
+      state: "dirty",
+      gcEligibility: "protected-dirty",
+      diskKiB: 400_000,
+      linkedPrId: "cloud-itonami/itonami-agent#35",
+      linkedPrState: "open",
+      worktreeCap: 2,
+      lastAction: "register",
+      hasUncommittedChanges: true,
+      hasActiveSession: false,
+      updatedAt: doneAt,
+    });
+
+    // Cap enforcement: allocating a 3rd worktree at cap=2 fails closed!
+    await assert.rejects(
+      () =>
+        client.registerWorktreeControl({
+          worktreeId: "wt-cap-blocked",
+          hostId: "21mbp",
+          repoId: "cloud-itonami/itonami-agent",
+          org: "cloud-itonami",
+          worktreePath: "/wt/cap-blocked",
+          branchName: "feat/blocked",
+          state: "clean",
+          gcEligibility: "protected-active",
+          diskKiB: 100_000,
+          worktreeCap: 2,
+          lastAction: "allocate",
+          hasUncommittedChanges: false,
+          hasActiveSession: true,
+          updatedAt: doneAt,
+        }),
+      (err: unknown) => err instanceof TocControlFailure && err.code === "worktree-cap-exceeded",
+    );
+
+    // Dirty worktree reclaim fails VALIDATE_ONLY at Foundry v2 with zero writes!
+    await assert.rejects(
+      () =>
+        client.recordWorktreeAction({
+          objectToModifyParameter: "wt-dirty-wip",
+          state: "reclaimed",
+          gcEligibility: "reclaimed",
+          diskKiB: 0,
+          linkedPrId: "cloud-itonami/itonami-agent#35",
+          linkedPrState: "open",
+          worktreeCap: 2,
+          lastAction: "reclaim",
+          hasUncommittedChanges: false,
+          hasActiveSession: false,
+          updatedAt: doneAt,
+        }),
+      (err: unknown) => err instanceof TocControlFailure && err.code === "action-validation-refused",
+    );
+    assert.equal((await client.objects.WorktreeControlRecord().fetchOne("wt-dirty-wip")).state, "dirty");
+
+    // 11. PrGovernancePolicyRun: reject requiresHumanDecision=true & external-org mutation fail-closed
+    await assert.rejects(
+      () =>
+        client.evaluatePrAutonomy({
+          policyRunId: "prpol-human-bad",
+          prId: "cloud-itonami/itonami-agent#35",
+          repoId: "cloud-itonami/itonami-agent",
+          org: "cloud-itonami",
+          prNumber: 35,
+          policyVersion: PR_POLICY_VERSION,
+          matchedRule: "P10",
+          disposition: "auto-merge",
+          requiresHumanDecision: true,
+          scopeExcluded: false,
+          mutationRequested: true,
+          isDraft: false,
+          ciStatus: "passing",
+          mergeable: true,
+          hasMergeConflicts: false,
+          reviewState: "approved",
+          hasSafetyViolation: false,
+          isEditorialSensitive: false,
+          waitingOnUpstream: false,
+          rationale: "Must reject human escalation",
+          evaluatedAt: doneAt,
+        }),
+      (err: unknown) => err instanceof TocControlFailure && err.code === "action-validation-refused",
+    );
+
+    await assert.rejects(
+      () =>
+        client.evaluatePrAutonomy({
+          policyRunId: "prpol-ext-bad",
+          prId: "mithril-lang/mithril#77",
+          repoId: "mithril-lang/mithril",
+          org: "mithril-lang",
+          prNumber: 77,
+          policyVersion: PR_POLICY_VERSION,
+          matchedRule: "P10",
+          disposition: "auto-merge",
+          requiresHumanDecision: false,
+          scopeExcluded: false,
+          mutationRequested: true,
+          isDraft: false,
+          ciStatus: "passing",
+          mergeable: true,
+          hasMergeConflicts: false,
+          reviewState: "approved",
+          hasSafetyViolation: false,
+          isEditorialSensitive: false,
+          waitingOnUpstream: false,
+          rationale: "External org mutation must fail closed",
+          evaluatedAt: doneAt,
+        }),
+      (err: unknown) => err instanceof TocControlFailure && err.code === "action-validation-refused",
+    );
+
+    // 12. Ordered Deploy Stages + Full Autonomous Stage Progression via advanceEngineeringLifecycle:
+    //     implement -> verify -> pr-merge -> deploy (precheck/build/verify/deploy) -> live-readback -> worktree-gc
+    const stepImplement = await advanceEngineeringLifecycle({
+      workItemId: "wi-child-1",
+      repoId: "cloud-itonami/itonami-agent",
+      requestedStage: "implement",
+      touchMs: 3_000,
+      waitMs: 500,
+      nowIso: doneAt,
+      client,
+    });
+    assert.equal(stepImplement.status, "executed");
+    assert.equal(stepImplement.deliveryStage, "implement");
+    assert.equal(stepImplement.requiresHumanDecision, false);
+    assert.ok(stepImplement.deliveryStageRunResult);
+
+    const stepVerify = await advanceEngineeringLifecycle({
+      workItemId: "wi-child-1",
+      repoId: "cloud-itonami/itonami-agent",
+      previousDeliveryStage: "implement",
+      requestedStage: "verify",
+      touchMs: 2_000,
+      waitMs: 400,
+      nowIso: "2026-12-10T12:13:00.000Z",
+      client,
+    });
+    assert.equal(stepVerify.deliveryStage, "verify");
+
+    const stepPrMerge = await advanceEngineeringLifecycle({
+      workItemId: "wi-child-1",
+      previousDeliveryStage: "verify",
+      openPrs: [
+        {
+          prId: "cloud-itonami/itonami-agent#35",
+          repoId: "cloud-itonami/itonami-agent",
+          prNumber: 35,
+          isDraft: false,
+          ciStatus: "passing",
+          mergeable: true,
+          hasMergeConflicts: false,
+          reviewState: "approved",
+        },
+      ],
+      touchMs: 1_200,
+      waitMs: 300,
+      nowIso: "2026-12-10T12:14:00.000Z",
+      client,
+    });
+    assert.equal(stepPrMerge.deliveryStage, "pr-merge");
+    assert.ok(stepPrMerge.osdkActionResult);
+
+    // Execute ordered deploy precheck -> build -> verify before deploy -> live-readback
+    const depId = "dep-wave2-001";
+    for (const st of [
+      { stage: "precheck", prev: "", sha: "", readback: "pending", ts: "2026-12-10T12:15:00.000Z" },
+      { stage: "build", prev: "precheck", sha: deploySha, readback: "pending", ts: "2026-12-10T12:15:10.000Z" },
+      { stage: "verify", prev: "build", sha: deploySha, readback: "pending", ts: "2026-12-10T12:15:20.000Z" },
+    ]) {
+      await client.executeDeployStage({
+        deployTarget: "deploy-cf-itonami",
+        receiptId: `deprec-${st.stage}`,
+        targetId: "deploy-cf-itonami",
+        deploymentId: depId,
+        workItemId: "wi-child-1",
+        stage: st.stage,
+        previousStage: st.prev,
+        executorKind: DEPLOY_EXECUTOR_KIND,
+        entrypointPath: "ops/deploy-worker.mts",
+        precheckPassed: true,
+        status: "passed",
+        touchMs: 1_000,
+        waitMs: 200,
+        artifactSha256: st.sha,
+        liveReadbackStatus: st.readback,
+        startedAt: st.ts,
+        finishedAt: st.ts,
+        actorId: "itonami-agent-autonomous",
+        actorKind: "agent",
+      });
+    }
+
+    // Reject .sh deploy stage execution at Foundry v2 VALIDATE_ONLY
+    await assert.rejects(
+      () =>
+        client.executeDeployStage({
+          deployTarget: "deploy-cf-itonami",
+          receiptId: "deprec-bad-sh",
+          targetId: "deploy-cf-itonami",
+          deploymentId: depId,
+          workItemId: "wi-child-1",
+          stage: "deploy",
+          previousStage: "verify",
+          executorKind: DEPLOY_EXECUTOR_KIND,
+          entrypointPath: "scripts/deploy.sh",
+          precheckPassed: true,
+          status: "passed",
+          touchMs: 100,
+          waitMs: 50,
+          artifactSha256: deploySha,
+          liveReadbackStatus: "pending",
+          startedAt: "2026-12-10T12:15:25.000Z",
+          finishedAt: "2026-12-10T12:15:25.000Z",
+          actorId: "itonami-agent-autonomous",
+          actorKind: "agent",
+        }),
+      (err: unknown) => err instanceof TocControlFailure && err.code === "action-validation-refused",
+    );
+
+    // Advance deploy -> live-readback -> worktree-gc via advanceEngineeringLifecycle
+    const stepDeploy = await advanceEngineeringLifecycle({
+      workItemId: "wi-child-1",
+      previousDeliveryStage: "pr-merge",
+      pendingDeploys: [
+        {
+          targetId: "deploy-cf-itonami",
+          repoId: "cloud-itonami/itonami-agent",
+          org: "cloud-itonami",
+          targetKind: "cloudflare-workers",
+          executorKind: DEPLOY_EXECUTOR_KIND,
+          entrypointPath: "ops/deploy-worker.mts",
+          deploymentId: depId,
+          nextStage: "deploy",
+          previousStage: "verify",
+          precheckPassed: true,
+          artifactSha256: deploySha,
+          liveReadbackStatus: "pending",
+        },
+      ],
+      touchMs: 2_500,
+      waitMs: 500,
+      nowIso: "2026-12-10T12:16:00.000Z",
+      client,
+    });
+    assert.equal(stepDeploy.deliveryStage, "deploy");
+
+    const stepLiveReadback = await advanceEngineeringLifecycle({
+      workItemId: "wi-child-1",
+      previousDeliveryStage: "deploy",
+      pendingDeploys: [
+        {
+          targetId: "deploy-cf-itonami",
+          repoId: "cloud-itonami/itonami-agent",
+          org: "cloud-itonami",
+          targetKind: "cloudflare-workers",
+          executorKind: DEPLOY_EXECUTOR_KIND,
+          entrypointPath: "ops/deploy-worker.mts",
+          deploymentId: depId,
+          nextStage: "live-readback",
+          previousStage: "deploy",
+          precheckPassed: true,
+          artifactSha256: deploySha,
+          liveReadbackStatus: "healthy",
+        },
+      ],
+      touchMs: 1_000,
+      waitMs: 250,
+      nowIso: "2026-12-10T12:17:00.000Z",
+      client,
+    });
+    assert.equal(stepLiveReadback.deliveryStage, "live-readback");
+
+    const stepWorktreeGc = await advanceEngineeringLifecycle({
+      workItemId: "wi-child-1",
+      previousDeliveryStage: "live-readback",
+      hostId: "21mbp",
+      worktreeCap: 1,
+      worktrees: [
+        {
+          worktreeId: "wt-clean-merged",
+          hostId: "21mbp",
+          repoId: "cloud-itonami/itonami-agent",
+          org: "cloud-itonami",
+          worktreePath: "/wt/clean-merged",
+          branchName: "feat/merged-pr",
+          state: "clean",
+          gcEligibility: "eligible-merged",
+          diskKiB: 250_000,
+          linkedPrId: "cloud-itonami/itonami-agent#34",
+          linkedPrState: "merged",
+          worktreeCap: 1,
+        },
+        {
+          worktreeId: "wt-dirty-wip",
+          hostId: "21mbp",
+          repoId: "cloud-itonami/itonami-agent",
+          org: "cloud-itonami",
+          worktreePath: "/wt/dirty-wip",
+          branchName: "wip/uncommitted",
+          state: "dirty",
+          gcEligibility: "protected-dirty",
+          diskKiB: 400_000,
+          linkedPrId: "cloud-itonami/itonami-agent#35",
+          linkedPrState: "open",
+          worktreeCap: 1,
+          hasUncommittedChanges: true,
+        },
+      ],
+      touchMs: 600,
+      waitMs: 100,
+      nowIso: "2026-12-10T12:18:00.000Z",
+      client,
+    });
+    assert.equal(stepWorktreeGc.deliveryStage, "worktree-gc");
+    assert.equal((await client.objects.WorktreeControlRecord().fetchOne("wt-clean-merged")).state, "reclaimed");
+
+    // Traverse the 4 new Directed Links via typed @osdk/client $link (all 14 links verified!)
+    const targetObj = await client.objects.DeployPipelineTarget().fetchOne("deploy-cf-itonami");
+    const targetReceipts = (await targetObj.$link.receipts.fetchPage()).data;
+    assert.equal(targetReceipts.length, 5);
+    assert.equal((await targetReceipts[0].$link.deployTarget.fetchOne()).targetId, "deploy-cf-itonami");
+
+    const wiDeliveryRuns = (await child1Obj.$link.deliveryStageRuns.fetchPage()).data;
+    assert.equal(wiDeliveryRuns.length, 6);
+    assert.equal((await wiDeliveryRuns[0].$link.workItem.fetchOne()).workItemId, "wi-child-1");
+
+    const wiDeployReceipts = (await child1Obj.$link.deployReceipts.fetchPage()).data;
+    assert.equal(wiDeployReceipts.length, 5);
+
+    const adoptionObj = await client.objects.OrgOsdkAdoptionRecord().fetchOne("cloud-itonami/itonami-agent");
+    const repoWorktrees = (await adoptionObj.$link.worktrees.fetchPage()).data;
+    assert.equal(repoWorktrees.length, 2);
+    assert.equal((await repoWorktrees[0].$link.repoAdoption.fetchOne()).repoId, "cloud-itonami/itonami-agent");
+
     // Verify every executed action went through VALIDATE_ONLY -> VALIDATE_AND_EXECUTE (returnEdits: "ALL")
     const executed = client.transportState.executedActions;
     const executeSteps = executed.filter((e) => e.mode === "VALIDATE_AND_EXECUTE");
-    assert.ok(executeSteps.length >= 9);
+    assert.ok(executeSteps.length >= 25);
     for (const step of executeSteps) {
       assert.equal(step.returnEdits, "ALL");
     }
@@ -746,6 +1196,12 @@ test("TOC + Dijkstra operational OSDK full lifecycle on isolated Yataverse Found
     assert.equal(wi.stage, "review");
     assert.equal(wi.actualTouchMs, 95_000);
     assert.equal(wi.actualWaitMs, 12_000);
+    const persistedWt = await clientAfterRestart.objects.WorktreeControlRecord().fetchOne("wt-clean-merged");
+    assert.equal(persistedWt.state, "reclaimed");
+    const persistedTarget = await clientAfterRestart.objects.DeployPipelineTarget().fetchOne("deploy-cf-itonami");
+    assert.equal(persistedTarget.executorKind, DEPLOY_EXECUTOR_KIND);
+    const persistedAdoption = await clientAfterRestart.objects.OrgOsdkAdoptionRecord().fetchOne("cloud-itonami/itonami-agent");
+    assert.equal(persistedAdoption.osdkDeployReady, true);
   } finally {
     await restarted.close();
   }
