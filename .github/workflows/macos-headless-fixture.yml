@@ -10,7 +10,7 @@ on:
       - "kotoba/agent_cli/headless_fixture.kotoba"
       - "kotoba/agent_cli/headless_resident.kotoba"
       - "kotoba/agent_cli/public_funds_broker_policy.kotoba"
-      - "test/native/check_macos_public_funds_broker_policy.sh"
+      - "test/native/check_macos_public_funds_broker_policy.mts"
       - "test/native/public_funds_broker_policy_cases.kotoba"
       - "test/native/check_macos_headless_fixture.py"
       - "test/native/check_macos_headless_resident_candidate.py"
@@ -59,6 +59,9 @@ jobs:
           cmp .agent-output/ci-build/bin/itonami-headless-fixture .agent-output/ci-rebuild/bin/itonami-headless-fixture
           python3 test/native/measure_macos_headless_product.py self-test .agent-output/ci-accounting
           python3 test/native/check_macos_headless_fixture.py .agent-output/ci-build .agent-output/ci-evidence
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.20.0
       - name: Build resident candidate and verify scoped app data
         run: |
           set -eu
@@ -74,7 +77,7 @@ jobs:
           bin/build-macos-headless-resident "$amu" "$PWD/.agent-output/ci-resident"
           python3 test/native/check_macos_headless_resident_store.py .agent-output/ci-resident .agent-output/ci-resident-store
           python3 test/native/check_macos_headless_resident_candidate.py --help
-          /bin/sh test/native/check_macos_public_funds_broker_policy.sh "$amu" "$PWD/.agent-output/ci-broker-policy"
+          node test/native/check_macos_public_funds_broker_policy.mts "$amu" "$PWD/.agent-output/ci-broker-policy"
           python3 -B test/native/test_resident_origin_receipt.py
       - name: Retain diagnostics, raw measurement samples and protocol traces
         if: always()

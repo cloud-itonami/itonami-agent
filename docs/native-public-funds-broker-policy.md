@@ -75,7 +75,7 @@ Use the exact **Amu #1906** checkout from the
 Darwin arm64 host or the stock macOS CI runner, run this from the worktree.
 
 ```sh
-/bin/sh test/native/check_macos_public_funds_broker_policy.sh \
+node test/native/check_macos_public_funds_broker_policy.mts \
   "$amu" "$PWD/.agent-output/public-funds-policy"
 ```
 
