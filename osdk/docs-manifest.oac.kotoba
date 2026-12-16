@@ -1,0 +1,1176 @@
+; Markdown Documentation OaC Manifest for cloud-itonami/itonami-agent
+; Metadata + SHA-256 index only (full-text-held: false, ADR-0093 safe).
+
+(ontology cloud.itonami.itonamiagentontology.docs
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:authority "cloud-itonami/itonami-agent")
+  (:imports ["lang/ontology-as-code.kotoba" "west-manifest/docs/process-cycle/ontology/oac/governance-core.kotoba"])
+  (:md-count 194)
+  (:full-text-held false)
+
+  (instance :gov/DocumentationArtifact :md/doc-1
+    (:md/path "AGENTS.md")
+    (:md/role :doc)
+    (:md/bytes 6337)
+    (:md/sha256 "c480277e369684fb908c160ef5b04881a84959a68c0cf3e822d2d38babc4642c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-2
+    (:md/path "README.md")
+    (:md/role :readme)
+    (:md/bytes 65007)
+    (:md/sha256 "3632a63e80a807a3f3fc92a100dec6862a0f8788530a38bb8fb58469d17ef015"))
+
+  (instance :gov/DocumentationArtifact :md/doc-3
+    (:md/path "app/README.md")
+    (:md/role :readme)
+    (:md/bytes 12878)
+    (:md/sha256 "6cb136215b250568b4d49c1e8102416a53eb13b17d686c37c86a9fb2d3f4379b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-4
+    (:md/path "app/docs/verification.md")
+    (:md/role :doc)
+    (:md/bytes 8824)
+    (:md/sha256 "6884120befd9d52e2965dd2a8ffd22960d3e6629ab904f87cc626b5dccebbef5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-5
+    (:md/path "docs/adr/0001-protobuf-for-peer-api.md")
+    (:md/role :adr)
+    (:md/bytes 4627)
+    (:md/sha256 "c29f1576b389bc7621f9ad68d4b2d8e69fa70d8a0cb754c37ba81916d0fa8735"))
+
+  (instance :gov/DocumentationArtifact :md/doc-6
+    (:md/path "docs/awai-fs-design.md")
+    (:md/role :doc)
+    (:md/bytes 12283)
+    (:md/sha256 "66a46c00407a90f12dac659c6ae5533ad2ca66cbed8c5350b630a44923ccf416"))
+
+  (instance :gov/DocumentationArtifact :md/doc-7
+    (:md/path "docs/awai-growth-first-cycle.md")
+    (:md/role :doc)
+    (:md/bytes 3476)
+    (:md/sha256 "da0880878426ab70ee4e9328d36d4f17e864a3f99c38aba5dfe135ac26770587"))
+
+  (instance :gov/DocumentationArtifact :md/doc-8
+    (:md/path "docs/awai-growth-team.md")
+    (:md/role :doc)
+    (:md/bytes 6566)
+    (:md/sha256 "fd330d3bf87c19c454c843e661ff038c1faf3f913db8c8ab4fbc73c881564b83"))
+
+  (instance :gov/DocumentationArtifact :md/doc-9
+    (:md/path "docs/distributed-browser.md")
+    (:md/role :doc)
+    (:md/bytes 7006)
+    (:md/sha256 "4bbc1ee37ce02c35f5a473ed3713146f8acef5fb594641151675e3d614f052b5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-10
+    (:md/path "docs/evidence/asr-llamacpp-reference-20261107.md")
+    (:md/role :doc)
+    (:md/bytes 1719)
+    (:md/sha256 "f3e4a44d0253ca061a4a23e867bc97923f8162eb6f8b02340a7736c3cb5dd2e5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-11
+    (:md/path "docs/evidence/asr-longer-audio-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 5727)
+    (:md/sha256 "472319b3385483021bc319369513680325c7ac6b215599e2734562a4f7e60a37"))
+
+  (instance :gov/DocumentationArtifact :md/doc-12
+    (:md/path "docs/evidence/asr-transcribe-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 5014)
+    (:md/sha256 "9c2e41608f79135c14c5355205f48f45c65664485543d572ccd3fcf83247be48"))
+
+  (instance :gov/DocumentationArtifact :md/doc-13
+    (:md/path "docs/evidence/attention-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4824)
+    (:md/sha256 "271e4eb17936854990e3b70a642f12f427d650b400d47389f47687036e445be5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-14
+    (:md/path "docs/evidence/audio-asr-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 2710)
+    (:md/sha256 "b5d963b84e9c3257c35ad921e2b62623621c68c19fe3637db048c410db86ec11"))
+
+  (instance :gov/DocumentationArtifact :md/doc-15
+    (:md/path "docs/evidence/audio-encoder-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 3138)
+    (:md/sha256 "7ea1a0135d39cb79587c7cbf133da9a1615b04b0bc5e46a224c248d9bb93b75a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-16
+    (:md/path "docs/evidence/audio-ffn-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 8131)
+    (:md/sha256 "ad8d2bda3fa4b7796c1dd49cb2d9d1fe0dbf2947d85a50777e7523872c46f9b2"))
+
+  (instance :gov/DocumentationArtifact :md/doc-17
+    (:md/path "docs/evidence/awai-167-pr53-resolution-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 1374)
+    (:md/sha256 "4271facc9b1ed67e91d7b0ff71eecf8a2df947d442fb09a955f893b01b9f05f4"))
+
+  (instance :gov/DocumentationArtifact :md/doc-18
+    (:md/path "docs/evidence/awai-banking-ops-profile-20261118.md")
+    (:md/role :doc)
+    (:md/bytes 4921)
+    (:md/sha256 "ee0019691120b9fc240eff3e7085951e89a7993f4da5b1fb757dfc4dd8a68194"))
+
+  (instance :gov/DocumentationArtifact :md/doc-19
+    (:md/path "docs/evidence/awai-data-contribution-rewards-profile-20261118.md")
+    (:md/role :doc)
+    (:md/bytes 7590)
+    (:md/sha256 "e9e14c01de347f1a1510439f6aeb3bf381a6f0b564a561bf70955754408b8da1"))
+
+  (instance :gov/DocumentationArtifact :md/doc-20
+    (:md/path "docs/evidence/awai-growth-isekai-20261118/README.md")
+    (:md/role :readme)
+    (:md/bytes 1674)
+    (:md/sha256 "6e4f17bea0fbddb0baf202ff3eb8d62965c6be81d51964aa6e2c114ee0a07d94"))
+
+  (instance :gov/DocumentationArtifact :md/doc-21
+    (:md/path "docs/evidence/awai-growth-x402-20261118/README.md")
+    (:md/role :readme)
+    (:md/bytes 2229)
+    (:md/sha256 "5c95c39f788ac67378abcf31d5e6a344045947d58fa5d45dd48e50d77df5c0fa"))
+
+  (instance :gov/DocumentationArtifact :md/doc-22
+    (:md/path "docs/evidence/awai-hiring-ops-profile-20261118.md")
+    (:md/role :doc)
+    (:md/bytes 7553)
+    (:md/sha256 "16c4231dd1fb6e64d671f68655aa2d7ac65128a8e7b96b12caee5ab1cd5c5158"))
+
+  (instance :gov/DocumentationArtifact :md/doc-23
+    (:md/path "docs/evidence/awai-job-seeker-ops-profile-20261118.md")
+    (:md/role :doc)
+    (:md/bytes 6317)
+    (:md/sha256 "27b641d834692e254766773e469b2adb03d2249594710f7694c473c1f014722b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-24
+    (:md/path "docs/evidence/awai-os-agent-placement-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 1716)
+    (:md/sha256 "3ca7841321abfe0f716bdbd9909c8acf2625405f95aa259dfea725cce33facc6"))
+
+  (instance :gov/DocumentationArtifact :md/doc-25
+    (:md/path "docs/evidence/awai-public-funds-profile-20261118.md")
+    (:md/role :doc)
+    (:md/bytes 7598)
+    (:md/sha256 "b768c29d4c2e0d2fb5d4b2f20f867d778146f9edd2384231916908af7f857f0e"))
+
+  (instance :gov/DocumentationArtifact :md/doc-26
+    (:md/path "docs/evidence/awai-securities-ops-profile-20261118.md")
+    (:md/role :doc)
+    (:md/bytes 4350)
+    (:md/sha256 "af6e645a71f2f23e51e93992190353b0793caa212dad27557af4a5f9bcc8edf0"))
+
+  (instance :gov/DocumentationArtifact :md/doc-27
+    (:md/path "docs/evidence/awai-web-research-20261118/README.md")
+    (:md/role :readme)
+    (:md/bytes 9102)
+    (:md/sha256 "7b33eb9e0e687433a798cff5b250697323db92095159760f25100bd3def63b2f"))
+
+  (instance :gov/DocumentationArtifact :md/doc-28
+    (:md/path "docs/evidence/awai147-cursor-intent-20261103/README.md")
+    (:md/role :readme)
+    (:md/bytes 1850)
+    (:md/sha256 "5bc87866b1d2d1cea221b27f857b939cb4040ea2c3fa0ca73c0aa90048c1b2b1"))
+
+  (instance :gov/DocumentationArtifact :md/doc-29
+    (:md/path "docs/evidence/awai147-cursor-recovery-20261103/README.md")
+    (:md/role :readme)
+    (:md/bytes 2142)
+    (:md/sha256 "c7a91d96d964b660bc0c6ba20bb8a4f1386fdbd3bb2be65309e5b8e7286a6055"))
+
+  (instance :gov/DocumentationArtifact :md/doc-30
+    (:md/path "docs/evidence/awai147-cursor-recovery-preflight-20261103/README.md")
+    (:md/role :readme)
+    (:md/bytes 1038)
+    (:md/sha256 "4d63a4defefeaf489f4474b0d5adf16a031228739ffad74b3038c27f3def1fea"))
+
+  (instance :gov/DocumentationArtifact :md/doc-31
+    (:md/path "docs/evidence/awai147-cursor-unknown-20261103/README.md")
+    (:md/role :readme)
+    (:md/bytes 2046)
+    (:md/sha256 "88f6764f3edbd7b651e8e97b2ec3fbea70848898732c0b1d7a88863ecc052b50"))
+
+  (instance :gov/DocumentationArtifact :md/doc-32
+    (:md/path "docs/evidence/awai150-murakumo-cron-source-check-20261104/README.md")
+    (:md/role :readme)
+    (:md/bytes 10524)
+    (:md/sha256 "af69f8883a26af7b7ef2c5dd0eff2ad7c5d3b3a21ae751832cd7498baaa2bae4"))
+
+  (instance :gov/DocumentationArtifact :md/doc-33
+    (:md/path "docs/evidence/awai150-serialized-fs2-key-20261104/README.md")
+    (:md/role :readme)
+    (:md/bytes 7121)
+    (:md/sha256 "50745fb9f45db08ab675c39043d47e8b1821a0ad8a072ce4bc0c50614b5fc9b4"))
+
+  (instance :gov/DocumentationArtifact :md/doc-34
+    (:md/path "docs/evidence/awai167-cron-checkpoint-refresh-20261105/README.md")
+    (:md/role :readme)
+    (:md/bytes 2637)
+    (:md/sha256 "cee049d6c8be1d7b1594c529141e5d0ee9d117ef8492c7b335ead0614c897583"))
+
+  (instance :gov/DocumentationArtifact :md/doc-35
+    (:md/path "docs/evidence/bf16-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4766)
+    (:md/sha256 "bd902a6fb19a3520bbdad0bcce545299470608108a8f3882c9e27155cd912d8b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-36
+    (:md/path "docs/evidence/conv2d-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 3746)
+    (:md/sha256 "4afd483f47dbd0ea47d78e6507bfc5385a9b2bb4ec18120aa18bf30c4b37f50b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-37
+    (:md/path "docs/evidence/cron-create-native-gate-20261102.md")
+    (:md/role :doc)
+    (:md/bytes 4933)
+    (:md/sha256 "973b74e35269abe4028c7f781436b10471bafc01ddf53961dc42f6aef66b285f"))
+
+  (instance :gov/DocumentationArtifact :md/doc-38
+    (:md/path "docs/evidence/cron-hint-selfhost-gate-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 2064)
+    (:md/sha256 "a58233846983feabea8a1b6434aab286b9efa1eeab220d3e50540ee4ff35f19c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-39
+    (:md/path "docs/evidence/cron-jobs-json-native-gate-20261102.md")
+    (:md/role :doc)
+    (:md/bytes 11645)
+    (:md/sha256 "b768ad5f0be876027f82bc880f1e8220b7197c24b9508b268c5eef8cdbfd7e65"))
+
+  (instance :gov/DocumentationArtifact :md/doc-40
+    (:md/path "docs/evidence/cron-next-run-launcher-20261102.md")
+    (:md/role :doc)
+    (:md/bytes 1548)
+    (:md/sha256 "828579fc1448c58ff2caae69a4eae3fbd28f5531df09681fcbe4d49a25e42ed1"))
+
+  (instance :gov/DocumentationArtifact :md/doc-41
+    (:md/path "docs/evidence/cron-prompt-selfhost-gate-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 2206)
+    (:md/sha256 "8d3ac081289f264af071f900aaef2408202bd288b8c78a53367b1a0ff216992a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-42
+    (:md/path "docs/evidence/cron-schedule-cli-native-compile-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 5742)
+    (:md/sha256 "2e2111b4eefb3f78e43e9868bea6eb500a5a8ad08fef1e402480b445b8c8c919"))
+
+  (instance :gov/DocumentationArtifact :md/doc-43
+    (:md/path "docs/evidence/cron-schedule-cljk-oracle-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 1435)
+    (:md/sha256 "8fcc12dd54fef7adc5325f39d9707286253968fea011e75911034c006ff46462"))
+
+  (instance :gov/DocumentationArtifact :md/doc-44
+    (:md/path "docs/evidence/cron-schedule-current-selfhost-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 1984)
+    (:md/sha256 "517fe23fb5279e24981543c353f546f9d1b2b49df47a82da329c5b0408b8607a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-45
+    (:md/path "docs/evidence/cron-schedule-guest-build-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 2240)
+    (:md/sha256 "0203ec74712e29a019f7b4d3f31977db87bf9b01395fcce229afdc71249191f1"))
+
+  (instance :gov/DocumentationArtifact :md/doc-46
+    (:md/path "docs/evidence/cron-schedule-iso-oracle-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 3895)
+    (:md/sha256 "019d8d121e3e17d46e716d25541570c43d7e37e5e1ec2cb7796aae5567a45db5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-47
+    (:md/path "docs/evidence/cron-schedule-launcher-adapter-20261102.md")
+    (:md/role :doc)
+    (:md/bytes 1823)
+    (:md/sha256 "9bdfbf4fae5b074c38498418c2cfd45d3044604c5072d64ebcdf9d745459a317"))
+
+  (instance :gov/DocumentationArtifact :md/doc-48
+    (:md/path "docs/evidence/cron-schedule-native-oracle-parity-20261102.md")
+    (:md/role :doc)
+    (:md/bytes 2041)
+    (:md/sha256 "56e3990e3c3ffc353c60f5b417c59552669c3402bfa0d557b132b2da65a7e532"))
+
+  (instance :gov/DocumentationArtifact :md/doc-49
+    (:md/path "docs/evidence/cron-schedule-selfhost-gate-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 5051)
+    (:md/sha256 "1c64698d2d87117d1ec7af19a24fb481803335ae2896f206ee0c48d28892f04b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-50
+    (:md/path "docs/evidence/cron-schedule-standalone-native-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 2347)
+    (:md/sha256 "cc8f79732a79777e7a788533a8865cd103566027a50ab890ebd73c71a3e0b4ac"))
+
+  (instance :gov/DocumentationArtifact :md/doc-51
+    (:md/path "docs/evidence/cron-schedule-standalone-runtime-20261102.md")
+    (:md/role :doc)
+    (:md/bytes 1664)
+    (:md/sha256 "c3fa7284fe38471ee9d8080f1b88c8f31e1583a465cd09260fa64d41e959ff12"))
+
+  (instance :gov/DocumentationArtifact :md/doc-52
+    (:md/path "docs/evidence/gelu-erf-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 3571)
+    (:md/sha256 "46b99d0e42eb33382c36a144032277b6270feb2a63c6c6fdb2c957abbfa29898"))
+
+  (instance :gov/DocumentationArtifact :md/doc-53
+    (:md/path "docs/evidence/ggml-dequant-q-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4048)
+    (:md/sha256 "93682feb7070ee2790993253ce02b7d2cfa3190069d5f24c09ed2811700f677c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-54
+    (:md/path "docs/evidence/ggml-dequant-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 3562)
+    (:md/sha256 "dc19d1cebe68f2311d8d67e56d59c080af6a92df6a6f867183ffe7fb87043d58"))
+
+  (instance :gov/DocumentationArtifact :md/doc-55
+    (:md/path "docs/evidence/image-gen-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 2035)
+    (:md/sha256 "3c18dc15a3d34cd4ed158113cd08733204ccbe6fdee334a521210ca19bc4bce1"))
+
+  (instance :gov/DocumentationArtifact :md/doc-56
+    (:md/path "docs/evidence/kotoba-262-notepad-qualification-20261126.md")
+    (:md/role :doc)
+    (:md/bytes 17069)
+    (:md/sha256 "609c54fb4e8d5ed378b4782ea9a07b413ad284d66579a46cd8141231151c5a79"))
+
+  (instance :gov/DocumentationArtifact :md/doc-57
+    (:md/path "docs/evidence/kotoba-cli-host-eval-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 1293)
+    (:md/sha256 "e0c87d15c761328c1a0047133c52cdfd4349bbec42250d0d8c79e176ada26690"))
+
+  (instance :gov/DocumentationArtifact :md/doc-58
+    (:md/path "docs/evidence/log-mel-cli-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 6420)
+    (:md/sha256 "8c10d2e9a16190a71e32dfa22d809894079fa73ea409177a24ab364f7a0ec3c7"))
+
+  (instance :gov/DocumentationArtifact :md/doc-59
+    (:md/path "docs/evidence/log-mel-input-path-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 3014)
+    (:md/sha256 "d57062a0862089d185aedff32439e7c39c7e11fc8a7ea2e549a4d34f8d00bdd5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-60
+    (:md/path "docs/evidence/log-mel-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 5263)
+    (:md/sha256 "5284e7270c6b33ff8c7cc17afeb4a841704e54cdb7c83b427db5858e2591254b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-61
+    (:md/path "docs/evidence/nn-ops-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 3323)
+    (:md/sha256 "0e108b68409c0e2de42e30ce811a679a41d99a83ea6603e4c24c192420b52a87"))
+
+  (instance :gov/DocumentationArtifact :md/doc-62
+    (:md/path "docs/evidence/notepad-converter-fixture-20261103.md")
+    (:md/role :doc)
+    (:md/bytes 2187)
+    (:md/sha256 "63c6747b016616f5453ba9cdc7b1d5cf65412bd2c53c6b3d969305d9fd83d734"))
+
+  (instance :gov/DocumentationArtifact :md/doc-63
+    (:md/path "docs/evidence/notepad-core-selfhost-gate-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 2263)
+    (:md/sha256 "d0a44ea2eb2e1c5d86ec815141d9235216324907d75fb9f1d64df504c335530d"))
+
+  (instance :gov/DocumentationArtifact :md/doc-64
+    (:md/path "docs/evidence/otehon-adopt-soul-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 6126)
+    (:md/sha256 "5ce145e33bb047d8b361ade3ffc806a1a2d346dbee7e2c3234c88aca16641218"))
+
+  (instance :gov/DocumentationArtifact :md/doc-65
+    (:md/path "docs/evidence/otehon-asym-flow.md")
+    (:md/role :doc)
+    (:md/bytes 2553)
+    (:md/sha256 "1dd484e024a3ced16e4ed930dade69937d6d747d85db4f785da39468eef4b591"))
+
+  (instance :gov/DocumentationArtifact :md/doc-66
+    (:md/path "docs/evidence/otehon-awai543-query-plan-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2772)
+    (:md/sha256 "c61df0800708c2a3bfa16be63756149ea558664b64c82ad0aadb938d90a9efe2"))
+
+  (instance :gov/DocumentationArtifact :md/doc-67
+    (:md/path "docs/evidence/otehon-bundle-runs-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 4572)
+    (:md/sha256 "c36c0e5ab302e7e948eee92f9de58adca13d8896933a5f11fb42c55f93a660f1"))
+
+  (instance :gov/DocumentationArtifact :md/doc-68
+    (:md/path "docs/evidence/otehon-cas12.md")
+    (:md/role :doc)
+    (:md/bytes 2683)
+    (:md/sha256 "36e0cbda3d9a181b093517c71e796ea992cf9f36067b87056fb475192d8ee0de"))
+
+  (instance :gov/DocumentationArtifact :md/doc-69
+    (:md/path "docs/evidence/otehon-cljc-20261107.md")
+    (:md/role :doc)
+    (:md/bytes 4125)
+    (:md/sha256 "b930a59eaf6c6ee5349110bf9d90a035ae6135773dba730062cb321643f0f066"))
+
+  (instance :gov/DocumentationArtifact :md/doc-70
+    (:md/path "docs/evidence/otehon-cljc-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 4157)
+    (:md/sha256 "f7100c9294400351fd54a702f163f56f070f412eb2ac280858612245900a4c2e"))
+
+  (instance :gov/DocumentationArtifact :md/doc-71
+    (:md/path "docs/evidence/otehon-did-bundle-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 4412)
+    (:md/sha256 "82a5b287aa692da637ea4478a023145b4075d1e6cdcc161305001fdfe8084ca6"))
+
+  (instance :gov/DocumentationArtifact :md/doc-72
+    (:md/path "docs/evidence/otehon-doctor-sessions-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 2731)
+    (:md/sha256 "0133abacd0ca7067ea70fbf1de05f4552e0e72d512d4a5cfc95b5b5950fa7b76"))
+
+  (instance :gov/DocumentationArtifact :md/doc-73
+    (:md/path "docs/evidence/otehon-fleet.md")
+    (:md/role :doc)
+    (:md/bytes 1695)
+    (:md/sha256 "5286dd1915208d7d3eeff81e3387a46c4249d56fd14a0c322662213d377e0b27"))
+
+  (instance :gov/DocumentationArtifact :md/doc-74
+    (:md/path "docs/evidence/otehon-gc.md")
+    (:md/role :doc)
+    (:md/bytes 2069)
+    (:md/sha256 "037b0e37c9c938842d2a34a32ecffc26f84fd7f2563e9d1f6687dd4045cefa78"))
+
+  (instance :gov/DocumentationArtifact :md/doc-75
+    (:md/path "docs/evidence/otehon-import-release-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 3343)
+    (:md/sha256 "bba451441cf2b1aeb2256446d583e9a358426ac0d7e45e0f94f7c664b8d693e6"))
+
+  (instance :gov/DocumentationArtifact :md/doc-76
+    (:md/path "docs/evidence/otehon-main-3runner-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 1416)
+    (:md/sha256 "4856a10d49a5e7bb51dba429f6160d5820e4b94426259b58f24da728b20286cf"))
+
+  (instance :gov/DocumentationArtifact :md/doc-77
+    (:md/path "docs/evidence/otehon-manifest-reconcile.md")
+    (:md/role :doc)
+    (:md/bytes 1967)
+    (:md/sha256 "e63d6d43148b654107cb74a496e665678466dce2c2cccbead92645443b135599"))
+
+  (instance :gov/DocumentationArtifact :md/doc-78
+    (:md/path "docs/evidence/otehon-market-sig.md")
+    (:md/role :doc)
+    (:md/bytes 2597)
+    (:md/sha256 "ce48301b10b234175d1f29afea3b1f99e8e5d8d9dcc4b10eb2be05bcc3ecf44d"))
+
+  (instance :gov/DocumentationArtifact :md/doc-79
+    (:md/path "docs/evidence/otehon-model-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 3248)
+    (:md/sha256 "8c1ee21bbcac755ba2c6f4d0715e00b989e13f19fdd80a04d9621ecee8443675"))
+
+  (instance :gov/DocumentationArtifact :md/doc-80
+    (:md/path "docs/evidence/otehon-multi-peer.md")
+    (:md/role :doc)
+    (:md/bytes 2123)
+    (:md/sha256 "9a12c967aae2e3ba3f14171681c3755eaa697a88a5a09b67ad1c37db99b6272c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-81
+    (:md/path "docs/evidence/otehon-notepad-profile-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 3376)
+    (:md/sha256 "31595482240fc2b8a78fc6c9343afeabccb948cba68897fc82fe571ddd095fdd"))
+
+  (instance :gov/DocumentationArtifact :md/doc-82
+    (:md/path "docs/evidence/otehon-pause-status-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 2714)
+    (:md/sha256 "6a79d3ae91dced23fff47d71472dc0e1bc149b44a1d768bae39a13590f8cd533"))
+
+  (instance :gov/DocumentationArtifact :md/doc-83
+    (:md/path "docs/evidence/otehon-repair.md")
+    (:md/role :doc)
+    (:md/bytes 1970)
+    (:md/sha256 "20b2535b33c6086154c9388c924b774accaaa17942b64024bfbe8056adc48685"))
+
+  (instance :gov/DocumentationArtifact :md/doc-84
+    (:md/path "docs/evidence/otehon-retention.md")
+    (:md/role :doc)
+    (:md/bytes 2131)
+    (:md/sha256 "2079344f337264793e78de35d36fc8a7fbe1ff334651d76e5a583914da10f82c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-85
+    (:md/path "docs/evidence/otehon-run-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 2625)
+    (:md/sha256 "f71d53e0606edb28f3e2448439bc76380aa972576e8f917daf6d3dbb7a94de13"))
+
+  (instance :gov/DocumentationArtifact :md/doc-86
+    (:md/path "docs/evidence/otehon-s2-turn-exec-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 1717)
+    (:md/sha256 "ce527a6a48048ed1e7741e1ae2c8f28a3088b60150da78148231c6fb00688377"))
+
+  (instance :gov/DocumentationArtifact :md/doc-87
+    (:md/path "docs/evidence/otehon-s2-turn-fold-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2530)
+    (:md/sha256 "5dbc72a4e3e29dc1e525952da1911302c37f82032813e00119a868bed01a729b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-88
+    (:md/path "docs/evidence/otehon-s5a-state-plane-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 4738)
+    (:md/sha256 "4b013eb11ffc3a7e6ae831e7f670adec760cc54f8f9375e010a23e084ae86221"))
+
+  (instance :gov/DocumentationArtifact :md/doc-89
+    (:md/path "docs/evidence/otehon-s5b-drain-gateway-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 4424)
+    (:md/sha256 "a3dce6a8e210fafb7a25101d14d8b5308e3ef4e416fbe952f987631e0b6a306c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-90
+    (:md/path "docs/evidence/otehon-s5c-adapters-fanin-chat-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 5007)
+    (:md/sha256 "ddafabbe8efe16739e5659651e621b0b98178445c28d460ea2319f05f28df72f"))
+
+  (instance :gov/DocumentationArtifact :md/doc-91
+    (:md/path "docs/evidence/otehon-s5d-peer-send-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 3681)
+    (:md/sha256 "018ab3f602eae104542ed44b2ed2f2dc7f704846a18dcfd9c1733fa286a6e9af"))
+
+  (instance :gov/DocumentationArtifact :md/doc-92
+    (:md/path "docs/evidence/otehon-s5d-unit2-routes-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 4098)
+    (:md/sha256 "908170ce2b6ee5754b90ebc2c32ad98380bb5ca9cb9a9c844928e3405b716384"))
+
+  (instance :gov/DocumentationArtifact :md/doc-93
+    (:md/path "docs/evidence/otehon-s6a-tools-registry-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2477)
+    (:md/sha256 "86eb4414dc6c454ae727f4d94e4bca2d19cf8d3c3345c41a734a2e8b32deb173"))
+
+  (instance :gov/DocumentationArtifact :md/doc-94
+    (:md/path "docs/evidence/otehon-s6b-tool-units-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 3436)
+    (:md/sha256 "0ddcd29c1e8aa3d9622c8a6757000a7abafcf617a5bd6a699221bb66819e33ca"))
+
+  (instance :gov/DocumentationArtifact :md/doc-95
+    (:md/path "docs/evidence/otehon-s6b10-finish-call-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2175)
+    (:md/sha256 "69a129fb737dc6bff5b4bf534a93403bc2f327c0f8caeead3e60708680343157"))
+
+  (instance :gov/DocumentationArtifact :md/doc-96
+    (:md/path "docs/evidence/otehon-s6b11-token-transport-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2678)
+    (:md/sha256 "a8d0299fa2308a64299f4627e3a57a72dcec8cf7f6bf04d81b3dc208c687cb92"))
+
+  (instance :gov/DocumentationArtifact :md/doc-97
+    (:md/path "docs/evidence/otehon-s6b12-request-gates-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2531)
+    (:md/sha256 "b418cae58d7b742c2b55a8886e1264cce0535ae4c71aebc82e2490af6e6f2f50"))
+
+  (instance :gov/DocumentationArtifact :md/doc-98
+    (:md/path "docs/evidence/otehon-s6b13-doctor-kinds-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2430)
+    (:md/sha256 "cc73a913339f38d6a589a61d5ee419580ec13dc1c9f399e6b3eb49746f4f1460"))
+
+  (instance :gov/DocumentationArtifact :md/doc-99
+    (:md/path "docs/evidence/otehon-s6b14-vault-store-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2449)
+    (:md/sha256 "9bda1d733408f9020f46a03fe4e655e2f1512dfa3cb9c55bd99e0554ebd03ee6"))
+
+  (instance :gov/DocumentationArtifact :md/doc-100
+    (:md/path "docs/evidence/otehon-s6b15-vault-totp-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2433)
+    (:md/sha256 "375dd391612d6cf07d7fa1041a4a486b86d9c1896c9a59ed3f858a9a18cadc80"))
+
+  (instance :gov/DocumentationArtifact :md/doc-101
+    (:md/path "docs/evidence/otehon-s6b16-browser-policy-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2968)
+    (:md/sha256 "ed1f0ce86d8229c56f48b6e0514795e018a367af59d8b3f62e5ceda104b46a46"))
+
+  (instance :gov/DocumentationArtifact :md/doc-102
+    (:md/path "docs/evidence/otehon-s6b17-cloud-provider-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2672)
+    (:md/sha256 "a7c5b8ea747b4c1a1aba6d6b71bee6138f8f1ac5eb97da9165a5aed36d11c315"))
+
+  (instance :gov/DocumentationArtifact :md/doc-103
+    (:md/path "docs/evidence/otehon-s6b18-oauth-pure-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 3292)
+    (:md/sha256 "4469d6ecc50989d0ca64fa8abc7ccb537c507925142d9824e5046a5881bc6eb5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-104
+    (:md/path "docs/evidence/otehon-s6b19-collect-io-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 1782)
+    (:md/sha256 "f3dc1366af9c5e91a286af5094bb2d92bd43edaeda930b243717a4dc1dd5e8fd"))
+
+  (instance :gov/DocumentationArtifact :md/doc-105
+    (:md/path "docs/evidence/otehon-s6b2-connections-dapps-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 3123)
+    (:md/sha256 "d8fa542c1dda48e6c802fa1862668048b5e171bba953061d101ebfd9be753f24"))
+
+  (instance :gov/DocumentationArtifact :md/doc-106
+    (:md/path "docs/evidence/otehon-s6b20-mcp-cache-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 2358)
+    (:md/sha256 "f56ec0bc0877662bdf119bdd21aa429307f6053da77acf0dd8707f114a51fcb8"))
+
+  (instance :gov/DocumentationArtifact :md/doc-107
+    (:md/path "docs/evidence/otehon-s6b21-discover-20261110.md")
+    (:md/role :doc)
+    (:md/bytes 1989)
+    (:md/sha256 "9feb5f1c8e2c72fb81e52482b0f10fe4efd3d2fed0ad00d1ca612a97dffb2b5b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-108
+    (:md/path "docs/evidence/otehon-s6b22-bridge-20261111.md")
+    (:md/role :doc)
+    (:md/bytes 2256)
+    (:md/sha256 "fb7e66da1102f8d34e5cb34a2fbfaa3762fee953e04720477e045d7407d63070"))
+
+  (instance :gov/DocumentationArtifact :md/doc-109
+    (:md/path "docs/evidence/otehon-s6b23-pick-20261111.md")
+    (:md/role :doc)
+    (:md/bytes 1941)
+    (:md/sha256 "01cf13f3d1877662f498ecc9177c430704053a60e2237b7744d7b9d64451d677"))
+
+  (instance :gov/DocumentationArtifact :md/doc-110
+    (:md/path "docs/evidence/otehon-s6b3-rails-selection-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2200)
+    (:md/sha256 "938614c2b4af868e7f5dbecf3a09c68a013931d4e510568a091410d3d6d0f218"))
+
+  (instance :gov/DocumentationArtifact :md/doc-111
+    (:md/path "docs/evidence/otehon-s6b4-mcp-config-allowlist-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2838)
+    (:md/sha256 "bab47c31799f4896e3c83df274c94c32debba1440d680f24c7568ba0f8f765ed"))
+
+  (instance :gov/DocumentationArtifact :md/doc-112
+    (:md/path "docs/evidence/otehon-s6b5-mcp-messages-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2478)
+    (:md/sha256 "da09ee6106fc51d1c3dfdbe8cd6c83c2c4e726c01bbcc7bf1c5ce6045d974944"))
+
+  (instance :gov/DocumentationArtifact :md/doc-113
+    (:md/path "docs/evidence/otehon-s6b6-homeassistant-shapes-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2248)
+    (:md/sha256 "0de302ff50bf0b4aaa042cca6b992c4fe980d107ae4c33b1edb8bb815186b9b4"))
+
+  (instance :gov/DocumentationArtifact :md/doc-114
+    (:md/path "docs/evidence/otehon-s6b7-computer-use-shapes-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2581)
+    (:md/sha256 "c422057ea42f5041b9ae73ebe519baec14236e5e5747cd98fcc8ee4c5f0aed06"))
+
+  (instance :gov/DocumentationArtifact :md/doc-115
+    (:md/path "docs/evidence/otehon-s6b8-code-rpc-shapes-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2305)
+    (:md/sha256 "ffcab3f93073e2c3efa1514af1ec39ee28b3fceb99f97b5ac9dbda2e3694688b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-116
+    (:md/path "docs/evidence/otehon-s6b9-stubgen-20261109.md")
+    (:md/role :doc)
+    (:md/bytes 2303)
+    (:md/sha256 "1c3964e208819eb42238575e4f6a9971de923a4ed8288565daffa7508162df58"))
+
+  (instance :gov/DocumentationArtifact :md/doc-117
+    (:md/path "docs/evidence/otehon-s6c1-login-plan-20261111.md")
+    (:md/role :doc)
+    (:md/bytes 1823)
+    (:md/sha256 "cacc92c612fbf51397c302d8c54eb4c94f7e2e98a8f9fb5efd2fadc416842e9a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-118
+    (:md/path "docs/evidence/otehon-s6c10-main-routing-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 1798)
+    (:md/sha256 "ce85d580bbcefd76a58edadd9085588acc3ef1fc74a6c5bc2d80d3827c895f1a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-119
+    (:md/path "docs/evidence/otehon-s6c11-gateway-gates-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 1950)
+    (:md/sha256 "9a88cf05fcd78e3f0c924ff402da01b76af767a3b024e743b83a7244b9a0c433"))
+
+  (instance :gov/DocumentationArtifact :md/doc-120
+    (:md/path "docs/evidence/otehon-s6c12-peer-cmd-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 2475)
+    (:md/sha256 "676be044a48729f6b67d17e09604b3cd8bf3abaabae31b5a173845949e64270f"))
+
+  (instance :gov/DocumentationArtifact :md/doc-121
+    (:md/path "docs/evidence/otehon-s6c13-lane-closure-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 2208)
+    (:md/sha256 "6854d2beb17dac55691c59c0750bd65c7df62b02437981f44c753ed15b2827b0"))
+
+  (instance :gov/DocumentationArtifact :md/doc-122
+    (:md/path "docs/evidence/otehon-s6c2-run-options-20261111.md")
+    (:md/role :doc)
+    (:md/bytes 1619)
+    (:md/sha256 "ff872e19482bc731d51332650ec447e9a90784d3bf37de1b1b9675ebac2431f0"))
+
+  (instance :gov/DocumentationArtifact :md/doc-123
+    (:md/path "docs/evidence/otehon-s6c3-vault-command-20261111.md")
+    (:md/role :doc)
+    (:md/bytes 1628)
+    (:md/sha256 "f724fa2530cd31b31a9d5a731f5ac70bf4433893b9e80023414f348e371ddaaa"))
+
+  (instance :gov/DocumentationArtifact :md/doc-124
+    (:md/path "docs/evidence/otehon-s6c4-run-opts-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 1766)
+    (:md/sha256 "14ef2a9d2843786b3b7df7bfc87a1ee9a495e4bbcbb1cf5f2efa9ef8fc0cd6cd"))
+
+  (instance :gov/DocumentationArtifact :md/doc-125
+    (:md/path "docs/evidence/otehon-s6c5-notepad-dispatch-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 1661)
+    (:md/sha256 "c2058067258c24e285318704fba1fe514a5b3eb1c963c497be17e4f9236d9643"))
+
+  (instance :gov/DocumentationArtifact :md/doc-126
+    (:md/path "docs/evidence/otehon-s6c6-run-tick-gates-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 1609)
+    (:md/sha256 "57d8b591fb085253e78f90b6ef568ce4d8f8177cb0a35fde2fd6e5955dfa1c7d"))
+
+  (instance :gov/DocumentationArtifact :md/doc-127
+    (:md/path "docs/evidence/otehon-s6c7-create-incidents-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 1759)
+    (:md/sha256 "140d5ab7b376404a0da88ec80ee6e4a236562e59e8be139f2724c438bd1b9bc0"))
+
+  (instance :gov/DocumentationArtifact :md/doc-128
+    (:md/path "docs/evidence/otehon-s6c8-schedule-parsing-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 1855)
+    (:md/sha256 "e608f8eb789ebb02a1bbc4e424d93a71129a01cc041e15b9a85949fa78bcc4a1"))
+
+  (instance :gov/DocumentationArtifact :md/doc-129
+    (:md/path "docs/evidence/otehon-s6c9-arg-parsing-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 1959)
+    (:md/sha256 "eefc0fea1667e61d02ac708b4427da47cca8547a42f866070c244a8d9165c098"))
+
+  (instance :gov/DocumentationArtifact :md/doc-130
+    (:md/path "docs/evidence/otehon-text-oracle-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 5816)
+    (:md/sha256 "5e5bc134a5c6650fbf29d9c236d36671adf51b0dbdcf820c48383f93d28e3040"))
+
+  (instance :gov/DocumentationArtifact :md/doc-131
+    (:md/path "docs/evidence/otehon-turn-20261108.md")
+    (:md/role :doc)
+    (:md/bytes 2564)
+    (:md/sha256 "e7a69f0a576fd7abd2e37568d1beca2d52c78d2631e8f3e55f9745605ceeb5f4"))
+
+  (instance :gov/DocumentationArtifact :md/doc-132
+    (:md/path "docs/evidence/qwen-attn-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4793)
+    (:md/sha256 "2ada722efed4c97735f35b84cc7e68222092322731efd8bcece9bbe6e25e1e9f"))
+
+  (instance :gov/DocumentationArtifact :md/doc-133
+    (:md/path "docs/evidence/qwen-audio-layer-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 6592)
+    (:md/sha256 "6f7cbc18abc8b2dd5a1f99fec7eeabea1bc5ba21e7fb572eb67896b092a47eca"))
+
+  (instance :gov/DocumentationArtifact :md/doc-134
+    (:md/path "docs/evidence/qwen-decoder-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4362)
+    (:md/sha256 "1ec5475de48e8982f531359f55f7e024c784c1a9f336364ab6c9c57d739abd52"))
+
+  (instance :gov/DocumentationArtifact :md/doc-135
+    (:md/path "docs/evidence/qwen-layer-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 6530)
+    (:md/sha256 "6b7b682b083d23761b30b1446d78f67e076b622fe2fdd4509e26189a3506c31a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-136
+    (:md/path "docs/evidence/qwen-mlp-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 5743)
+    (:md/sha256 "7c3cc075d857e92186f0a4f1deec7568090f0a6c9fa733856bc56b90b3e2edcf"))
+
+  (instance :gov/DocumentationArtifact :md/doc-137
+    (:md/path "docs/evidence/qwen-ops-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 3989)
+    (:md/sha256 "f92a6235833dd16831d0a8644b63bfa5033ffc7396709e3145de4310efe90106"))
+
+  (instance :gov/DocumentationArtifact :md/doc-138
+    (:md/path "docs/evidence/safetensors-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4965)
+    (:md/sha256 "03b0a385a0e91bfe8fd15ba18bea036e03708cec5adfe0d4bafbebf14512e383"))
+
+  (instance :gov/DocumentationArtifact :md/doc-139
+    (:md/path "docs/evidence/self-org-boundaries-20261103/README.md")
+    (:md/role :readme)
+    (:md/bytes 2424)
+    (:md/sha256 "7adbaabbe047b5d5f359d6fddacd107a956944d7d30c21107e58685dfe27b4d6"))
+
+  (instance :gov/DocumentationArtifact :md/doc-140
+    (:md/path "docs/evidence/token-decode-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4603)
+    (:md/sha256 "bffadbf9fbdfc81b669600f38ec188abc1b4d79abb82a1f1a42a0ec17e3b2502"))
+
+  (instance :gov/DocumentationArtifact :md/doc-141
+    (:md/path "docs/evidence/transcribe-tool-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 7645)
+    (:md/sha256 "4735652049f6f9795ed0cf0fa7c0b306a29f6383d90b95338998faea899548cf"))
+
+  (instance :gov/DocumentationArtifact :md/doc-142
+    (:md/path "docs/evidence/turn-request-selfhost-gate-20261101.md")
+    (:md/role :doc)
+    (:md/bytes 1774)
+    (:md/sha256 "58b7024ed48c8795315ca356c9dec0baedf699f9b0adf6ca6c5e367224dc5c62"))
+
+  (instance :gov/DocumentationArtifact :md/doc-143
+    (:md/path "docs/evidence/weights-file-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4258)
+    (:md/sha256 "da54f0f421e6e10ea613729f7ac67ffba7dd76ee958c555bf3374721554aefa0"))
+
+  (instance :gov/DocumentationArtifact :md/doc-144
+    (:md/path "docs/evidence/window-conv-selfhost-gate-20261106.md")
+    (:md/role :doc)
+    (:md/bytes 4101)
+    (:md/sha256 "064f8784c69290b45a007a8e13e79feff184dedd4377cd5220324db5c02332bc"))
+
+  (instance :gov/DocumentationArtifact :md/doc-145
+    (:md/path "docs/github-state-gateway-contract.md")
+    (:md/role :doc)
+    (:md/bytes 9091)
+    (:md/sha256 "d8346316336fa36b8a4bc14ffabcdde41bb496164defd5e40bb679cc44de2a58"))
+
+  (instance :gov/DocumentationArtifact :md/doc-146
+    (:md/path "docs/macos-headless-fixture.md")
+    (:md/role :doc)
+    (:md/bytes 10265)
+    (:md/sha256 "71088bc1baf901142ee3756f81b8a1e64cc6bb43ec8bee525134b23625cc3a7a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-147
+    (:md/path "docs/macos-headless-product-acceptance.md")
+    (:md/role :doc)
+    (:md/bytes 7545)
+    (:md/sha256 "4ccf0ae5faaeff9c1a458b5e7d8faee8137abd47fb4daf607e765bf52ac94178"))
+
+  (instance :gov/DocumentationArtifact :md/doc-148
+    (:md/path "docs/macos-headless-resident-candidate.md")
+    (:md/role :doc)
+    (:md/bytes 9621)
+    (:md/sha256 "4268cd01285bd654d277c96f1efcf35375d22e6f0317150b811673d556ae1ceb"))
+
+  (instance :gov/DocumentationArtifact :md/doc-149
+    (:md/path "docs/macos-resident-origin-receipt-controller.md")
+    (:md/role :doc)
+    (:md/bytes 4878)
+    (:md/sha256 "a8339489710edd496c89297237b2c1f6b4a438a9dd06b4eaebf023bd5252004c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-150
+    (:md/path "docs/macos-turn-preflight.md")
+    (:md/role :doc)
+    (:md/bytes 3924)
+    (:md/sha256 "a47540699551c6e90835ad055e79ecf486692b3f290e333235f5baa5ffdf95af"))
+
+  (instance :gov/DocumentationArtifact :md/doc-151
+    (:md/path "docs/native-gateway-cursor.md")
+    (:md/role :doc)
+    (:md/bytes 3984)
+    (:md/sha256 "422fbc20a9ffb5232050d5e1802487452c48504523b860a40dfdcf96186740ca"))
+
+  (instance :gov/DocumentationArtifact :md/doc-152
+    (:md/path "docs/native-gateway-job-node.md")
+    (:md/role :doc)
+    (:md/bytes 3921)
+    (:md/sha256 "5a4d0a90785622eea8d9c80c5f7dca0ba995d8b73a1d0ac624aca9ba5ec16577"))
+
+  (instance :gov/DocumentationArtifact :md/doc-153
+    (:md/path "docs/native-gateway-trigger.md")
+    (:md/role :doc)
+    (:md/bytes 4086)
+    (:md/sha256 "216ed8ee98cdfeebb27cce3af89a66a6b9015f3bf99d436a95f64c48fb6275ec"))
+
+  (instance :gov/DocumentationArtifact :md/doc-154
+    (:md/path "docs/native-job-archive-cursor.md")
+    (:md/role :doc)
+    (:md/bytes 7747)
+    (:md/sha256 "86b28f7712df2113a42f030dbd12a5a94a4c839bb714701657ae3674a47e0ba2"))
+
+  (instance :gov/DocumentationArtifact :md/doc-155
+    (:md/path "docs/native-public-funds-broker-policy.md")
+    (:md/role :doc)
+    (:md/bytes 6553)
+    (:md/sha256 "39cb167c645ba721683da12df3c0583cfec1d2e59c934c3c9a88a0ab777db2f5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-156
+    (:md/path "docs/native-public-funds-receipt.md")
+    (:md/role :doc)
+    (:md/bytes 7038)
+    (:md/sha256 "bde17356aded223263efe610a974bf5b8ebd9c53ebef7742c2aa8808f29d5a57"))
+
+  (instance :gov/DocumentationArtifact :md/doc-157
+    (:md/path "docs/node-free-cutover.md")
+    (:md/role :doc)
+    (:md/bytes 41496)
+    (:md/sha256 "efb58deaf1e33e3d496c50349799f283a596262f3024a45358a0de2a2daa65ae"))
+
+  (instance :gov/DocumentationArtifact :md/doc-158
+    (:md/path "itonami/profiles/awai-banking-ops/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 2566)
+    (:md/sha256 "1618cbbfb9a717ba1de8a699674a0e3aec01f0428bf17066068b7b84286de8c5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-159
+    (:md/path "itonami/profiles/awai-data-contribution-rewards/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 2821)
+    (:md/sha256 "4ff04533d8e7702256709f16723629896ebe9965659658e99cc3bee4f3a62cdf"))
+
+  (instance :gov/DocumentationArtifact :md/doc-160
+    (:md/path "itonami/profiles/awai-growth-economy/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3387)
+    (:md/sha256 "c7c030c0667c02608855e437b11195a5349fdb5c1ca360f7d280456be5517a93"))
+
+  (instance :gov/DocumentationArtifact :md/doc-161
+    (:md/path "itonami/profiles/awai-growth-economy/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 608)
+    (:md/sha256 "5690106313b29ba06eeebd809993cd83d48e2e6642d65155af19d11c58688dbe"))
+
+  (instance :gov/DocumentationArtifact :md/doc-162
+    (:md/path "itonami/profiles/awai-growth-isekai-adoption/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3541)
+    (:md/sha256 "0a359526f0c12155525784cb3cd095cd447902bd50cf140957a8cd1d0cc86c98"))
+
+  (instance :gov/DocumentationArtifact :md/doc-163
+    (:md/path "itonami/profiles/awai-growth-isekai-adoption/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 738)
+    (:md/sha256 "bb708efbc2cb39b3df21f5a58a374f16381357f60dd3445a605a2ccadcef699f"))
+
+  (instance :gov/DocumentationArtifact :md/doc-164
+    (:md/path "itonami/profiles/awai-growth-marketing/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3326)
+    (:md/sha256 "3b3963fefb7dd3dbee76a4627f03bef1ea9d06bdd1ae567edeeab82365848b16"))
+
+  (instance :gov/DocumentationArtifact :md/doc-165
+    (:md/path "itonami/profiles/awai-growth-marketing/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 542)
+    (:md/sha256 "10b60604423e4257d38c156ec99cccb12f363e0ad02c11635958517fc6121f5e"))
+
+  (instance :gov/DocumentationArtifact :md/doc-166
+    (:md/path "itonami/profiles/awai-growth-murakumo-adoption/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3337)
+    (:md/sha256 "9de09bb45ae7860711091d244a27ada1793120c893ccaf4f2aab12254f86553f"))
+
+  (instance :gov/DocumentationArtifact :md/doc-167
+    (:md/path "itonami/profiles/awai-growth-murakumo-adoption/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 577)
+    (:md/sha256 "3f9f4ba6d304e437917fa15643285865fe15f2eca78629fd0b40abdf3532d615"))
+
+  (instance :gov/DocumentationArtifact :md/doc-168
+    (:md/path "itonami/profiles/awai-growth-node-operations/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3338)
+    (:md/sha256 "7635e98fb0955919ce872bf5dec2f39fb1154491fe8268516ba1af16fe017ec6"))
+
+  (instance :gov/DocumentationArtifact :md/doc-169
+    (:md/path "itonami/profiles/awai-growth-node-operations/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 564)
+    (:md/sha256 "728d214c4d59f5d9f48e74ea6d94b455591ffb9e74d409492048a0adf78e88a5"))
+
+  (instance :gov/DocumentationArtifact :md/doc-170
+    (:md/path "itonami/profiles/awai-growth-sales/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3331)
+    (:md/sha256 "afc2b80b66d1c4ca4742342bca4c2ca36ea6b7e74b5fe390898fe7f5c2bcef30"))
+
+  (instance :gov/DocumentationArtifact :md/doc-171
+    (:md/path "itonami/profiles/awai-growth-sales/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 557)
+    (:md/sha256 "7c8acfc6490a3371f1e6611061868c1d1e46ba7626b40da201b6fe817a84083e"))
+
+  (instance :gov/DocumentationArtifact :md/doc-172
+    (:md/path "itonami/profiles/awai-growth-steward/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3284)
+    (:md/sha256 "9b32dcb51f897aa1772efd78c2fef48f5dff33f79e905cb9a6472a37cc4b61ec"))
+
+  (instance :gov/DocumentationArtifact :md/doc-173
+    (:md/path "itonami/profiles/awai-growth-steward/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 521)
+    (:md/sha256 "bb08e4f1ef6cbe338bdc716b418bd3d46a69c2cea37504f6f1eb5e678c820b25"))
+
+  (instance :gov/DocumentationArtifact :md/doc-174
+    (:md/path "itonami/profiles/awai-growth-x402-adoption/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3884)
+    (:md/sha256 "8e24d4a42de4896c8f2fe9a0c4e0f220342917dc3a96b821f0985322c565873a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-175
+    (:md/path "itonami/profiles/awai-growth-x402-adoption/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 1013)
+    (:md/sha256 "e498e89111862a5ac3cb85d5aae660e7f9b236dcc16474095a0721333b422ae2"))
+
+  (instance :gov/DocumentationArtifact :md/doc-176
+    (:md/path "itonami/profiles/awai-growth-yataverse-adoption/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3356)
+    (:md/sha256 "b73ea05f31a9c4609866f7642110297cc9578061dfd2d135f53b365a82d82f55"))
+
+  (instance :gov/DocumentationArtifact :md/doc-177
+    (:md/path "itonami/profiles/awai-growth-yataverse-adoption/tasks/first-turn.md")
+    (:md/role :doc)
+    (:md/bytes 595)
+    (:md/sha256 "7806d1fdf3c62f58a6f881295fb8fc553d3823ee41eb1e97bf54bd9219d4c921"))
+
+  (instance :gov/DocumentationArtifact :md/doc-178
+    (:md/path "itonami/profiles/awai-hiring-ops/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3074)
+    (:md/sha256 "05fb11f6d44bbbfe518abefbd8fa76246157fbff61763f2b91bdb693c3c6874a"))
+
+  (instance :gov/DocumentationArtifact :md/doc-179
+    (:md/path "itonami/profiles/awai-job-seeker-ops/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 2953)
+    (:md/sha256 "2cfa4206db7211bec309accbe1c053fdd05c98e0152a2764ad0fd3700dadd180"))
+
+  (instance :gov/DocumentationArtifact :md/doc-180
+    (:md/path "itonami/profiles/awai-op-approver/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 2124)
+    (:md/sha256 "637ef010809c9945f4c38ff0b1ba75e0c3b06bedda3c81ee58c7e1a3dcfc290c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-181
+    (:md/path "itonami/profiles/awai-public-funds/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 2953)
+    (:md/sha256 "99de54573d8f1c369b43cb77ca14f256d3717d4a32e3e9a83a6ad3386ea6a52f"))
+
+  (instance :gov/DocumentationArtifact :md/doc-182
+    (:md/path "itonami/profiles/awai-securities-ops/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3008)
+    (:md/sha256 "ce18fccbf661bc473e70ca4e25521ef6a160a469ce19cd39da797998deab7160"))
+
+  (instance :gov/DocumentationArtifact :md/doc-183
+    (:md/path "itonami/profiles/awai-web-research/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 3394)
+    (:md/sha256 "468af2d71dff047199cf7d27150b5f2f0d5d6c18d6c1f694226999dcf935d0d9"))
+
+  (instance :gov/DocumentationArtifact :md/doc-184
+    (:md/path "itonami/profiles/awai-web-research/fixtures/README.md")
+    (:md/role :readme)
+    (:md/bytes 735)
+    (:md/sha256 "5bb2654b4c21f16285c76b42d32adf6511c1fde016b243797e619383479fea0c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-185
+    (:md/path "itonami/profiles/itonami-compat/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 2878)
+    (:md/sha256 "ff6ddbd35e04cef880053f0149224182ea64b5b3099c89ae1e7efe803732a9e2"))
+
+  (instance :gov/DocumentationArtifact :md/doc-186
+    (:md/path "management/foundry-receipt/README.md")
+    (:md/role :readme)
+    (:md/bytes 2853)
+    (:md/sha256 "445b66b19088fb5f65016ec9acd4dcf9d14535929b220968e7503ce743de7f49"))
+
+  (instance :gov/DocumentationArtifact :md/doc-187
+    (:md/path "management/toc-control/README.md")
+    (:md/role :readme)
+    (:md/bytes 3086)
+    (:md/sha256 "340d702d806b817d2174525d40b707beaf8756c699a982a022550b9b743e4778"))
+
+  (instance :gov/DocumentationArtifact :md/doc-188
+    (:md/path "otehon/COMPAT.md")
+    (:md/role :doc)
+    (:md/bytes 54242)
+    (:md/sha256 "e61feb7056354b5d57609576c4c394b5ed796e7fc091b424fe42f698ec76277c"))
+
+  (instance :gov/DocumentationArtifact :md/doc-189
+    (:md/path "otehon/PORTABILITY.md")
+    (:md/role :doc)
+    (:md/bytes 3518)
+    (:md/sha256 "10bc2689dcb7a1d627a5e924c9d8a028ed6163c715f41215232ac1da6d177183"))
+
+  (instance :gov/DocumentationArtifact :md/doc-190
+    (:md/path "otehon/README.md")
+    (:md/role :readme)
+    (:md/bytes 26576)
+    (:md/sha256 "984c3c27cc17b1ed97e2e5fd4071052b0ed423299bf8f05b8de10db7490ff580"))
+
+  (instance :gov/DocumentationArtifact :md/doc-191
+    (:md/path "otehon/docs/occurrence-protocol.md")
+    (:md/role :doc)
+    (:md/bytes 11428)
+    (:md/sha256 "295c70d884bdaa81311e1b166001eea350ecf19e50cbab199fca2e8fc6c3091b"))
+
+  (instance :gov/DocumentationArtifact :md/doc-192
+    (:md/path "otehon/docs/physics-port-20261112.md")
+    (:md/role :doc)
+    (:md/bytes 5202)
+    (:md/sha256 "8aaabaf7d252d9e8f74f61f569429a3e8eba3b7c43081f71875e3f4a2f316e59"))
+
+  (instance :gov/DocumentationArtifact :md/doc-193
+    (:md/path "otehon/test/fixtures/hermes-ok/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 68)
+    (:md/sha256 "035ec52b306cc2c27b8c7385a33a0b46bc1ea7e2f94fb59a4494a9476e4948e9"))
+
+  (instance :gov/DocumentationArtifact :md/doc-194
+    (:md/path "otehon/test/fixtures/itonami-ok/SOUL.md")
+    (:md/role :doc)
+    (:md/bytes 160)
+    (:md/sha256 "acc95052f6fdb24528a040493db90356e24d90eb7d58c756ef2d19f9d8238f3e"))
+
+)

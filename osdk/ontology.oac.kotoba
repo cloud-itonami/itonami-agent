@@ -1,0 +1,142 @@
+; Pure Kotoba S-form Companion Ontology for cloud-itonami/itonami-agent
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology cloud.itonami.itonamiagentontology.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:verification-state :hypothesis)
+  (:as-of "2026-12-16")
+  (:authority "cloud-itonami/itonami-agent")
+  (:iri-base "https://itonami.cloud/ns/itonami-agent-ontology#")
+  (:imports ["lang/ontology-as-code.kotoba" "west-manifest/docs/process-cycle/ontology/oac/governance-core.kotoba" "itonami/ontology/oac-keisan-shushu.kotoba"])
+
+  (class :itonami-agent-ontology/EdnArtifactIndex
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-agent-ontology/artifactId)
+    (:required [:itonami-agent-ontology/artifactId :itonami-agent-ontology/repoId :itonami-agent-ontology/relativePath :itonami-agent-ontology/sourceSha256 :itonami-agent-ontology/schemaKind :itonami-agent-ontology/dualMaintenanceMode])
+    (:invariant "Every EdnArtifactIndex entry must have a non-empty sourceSha256 and a valid schemaKind; dualMaintenanceMode must be explicitly set.")
+    (:meaning "Governs the lifecycle and integrity of EDN artifacts within the ontology, enforcing dual-maintenance mode tracking and source hash validatio"))
+
+  (class :itonami-agent-ontology/PolicyYakuwariEntry
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-agent-ontology/recordId)
+    (:required [:itonami-agent-ontology/recordId :itonami-agent-ontology/artifactId :itonami-agent-ontology/title :itonami-agent-ontology/yakuwariCapabilities :itonami-agent-ontology/yakuwariRunners])
+    (:invariant "PolicyYakuwariEntry.artifactId must reference an existing EdnArtifactIndex; yakuwariCapabilities and yakuwariRunners must not be empty strin")
+    (:meaning "Enforces that policy entries are always linked to a parent artifact and that capabilities and runners are non-empty at creation time."))
+
+  (class :itonami-agent-ontology/NativeRuntimeProfile
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-agent-ontology/profileId)
+    (:required [:itonami-agent-ontology/profileId :itonami-agent-ontology/platform :itonami-agent-ontology/amuMachOhash :itonami-agent-ontology/qaListenerActive :itonami-agent-ontology/wire11Supported :itonami-agent-ontology/lastSnapshotTimestamp])
+    (:invariant "NativeRuntimeProfile.amuMachOHash must be a valid 64-character hex string; qaListenerActive must be true before any WorktreeSession is opene")
+    (:meaning "Ensures that only profiles with verified Amu Mach-O hashes and active QA listeners can drive worktree sessions."))
+
+  (class :itonami-agent-ontology/WorktreeSession
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-agent-ontology/sessionId)
+    (:required [:itonami-agent-ontology/sessionId :itonami-agent-ontology/worktreePath :itonami-agent-ontology/profileId :itonami-agent-ontology/isActive :itonami-agent-ontology/lastTurnCount])
+    (:invariant "WorktreeSession.isActive must be false when lastTurnCount is zero; createdAt must precede any state transition.")
+    (:meaning "Manages the state machine of worktree sessions, ensuring proper creation, activity tracking, and termination."))
+
+  (class :itonami-agent-ontology/CiReceiptRecord
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-agent-ontology/receiptId)
+    (:required [:itonami-agent-ontology/receiptId :itonami-agent-ontology/workflowName :itonami-agent-ontology/outcome :itonami-agent-ontology/runTimestamp :itonami-agent-ontology/artifactRefs :itonami-agent-ontology/gatePassed :itonami-agent-ontology/artifactId :itonami-agent-ontology/profileId])
+    (:invariant "If granted is true, grantedAt must be non-null; if revokedAt is non-null, granted must be false.")
+    (:meaning "Maintains an auditable trail of consent grants and revocations, ensuring no consent is active without a corresponding grant timestamp."))
+
+  (class :itonami-agent-ontology/KotobaConsentRecord
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :itonami-agent-ontology/consentId)
+    (:required [:itonami-agent-ontology/consentId :itonami-agent-ontology/sessionId :itonami-agent-ontology/consentScope :itonami-agent-ontology/granted :itonami-agent-ontology/grantedAt :itonami-agent-ontology/revokedAt])
+    (:invariant "CiReceiptRecord.outcome must be one of {success, failure, cancelled}; runTimestamp must be non-null; gatePassed must be explicitly set.")
+    (:meaning "Guarantees that CI receipts are complete records with valid outcomes, timestamps, and gate pass status."))
+
+  (relation :itonami-agent-ontology/artifactContainsPolicyEntry
+    (:from :itonami-agent-ontology/EdnArtifactIndex)
+    (:to :itonami-agent-ontology/PolicyYakuwariEntry)
+    (:foreign-key :itonami-agent-ontology/artifactId))
+
+  (relation :itonami-agent-ontology/profileDrivesWorktree
+    (:from :itonami-agent-ontology/NativeRuntimeProfile)
+    (:to :itonami-agent-ontology/WorktreeSession)
+    (:foreign-key :itonami-agent-ontology/profileId))
+
+  (relation :itonami-agent-ontology/sessionHasConsent
+    (:from :itonami-agent-ontology/WorktreeSession)
+    (:to :itonami-agent-ontology/KotobaConsentRecord)
+    (:foreign-key :itonami-agent-ontology/sessionId))
+
+  (relation :itonami-agent-ontology/workflowProducesReceipt
+    (:from :itonami-agent-ontology/EdnArtifactIndex)
+    (:to :itonami-agent-ontology/CiReceiptRecord)
+    (:foreign-key :itonami-agent-ontology/artifactId))
+
+  (relation :itonami-agent-ontology/profileQualifiesReceipt
+    (:from :itonami-agent-ontology/NativeRuntimeProfile)
+    (:to :itonami-agent-ontology/CiReceiptRecord)
+    (:foreign-key :itonami-agent-ontology/profileId))
+
+  (cross-relation :itonami-agent-ontology/itonamiAgentOntologyToRepositoryAnchor
+    (:from :itonami-agent-ontology/EdnArtifactIndex)
+    (:target-ontology "west-manifest.governance-core")
+    (:to :gov/RepositoryAnchor)
+    (:foreign-key :itonami-agent-ontology/repositoryAnchorId))
+
+  (cross-relation :itonami-agent-ontology/itonamiAgentOntologyToCanonicalParent
+    (:from :itonami-agent-ontology/EdnArtifactIndex)
+    (:target-ontology "itonami.oac.keisan.shushu")
+    (:to :oac/SekaiShushuDomain)
+    (:foreign-key :itonami-agent-ontology/canonicalTargetId))
+
+  (action :itonami-agent-ontology/register-edn-artifact
+    (:target :itonami-agent-ontology/EdnArtifactIndex)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Registers a new EDN artifact into the index with source hash and schema classification."))
+
+  (action :itonami-agent-ontology/promote-runtime-profile
+    (:target :itonami-agent-ontology/NativeRuntimeProfile)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Promotes a runtime profile to qualified status after preflight verification passes."))
+
+  (action :itonami-agent-ontology/open-worktree-session
+    (:target :itonami-agent-ontology/WorktreeSession)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Opens a new durable worktree session bound to a qualified native runtime profile."))
+
+  (action :itonami-agent-ontology/record-ci-receipt
+    (:target :itonami-agent-ontology/CiReceiptRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Records a CI pipeline receipt from a GitHub Actions workflow run."))
+
+  (action :itonami-agent-ontology/grant-kotoba-consent
+    (:target :itonami-agent-ontology/KotobaConsentRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Records a user consent grant for a specific scope within an active worktree session."))
+
+  (action :itonami-agent-ontology/revoke-kotoba-consent
+    (:target :itonami-agent-ontology/KotobaConsentRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Revokes a previously granted Kotoba consent record and stamps the revocation timestamp."))
+
+)
