@@ -1,0 +1,65 @@
+#!/bin/sh
+# Build and run only the pure S-Form clock and count decisions.
+set -eu
+
+if [ "$#" -ne 2 ] || [ "$(uname -sm)" != 'Darwin arm64' ]; then
+  printf '%s\n' "usage on macOS arm64: $0 <amu-bootstrap-directory> <fresh-absolute-output-directory>" >&2
+  exit 2
+fi
+repo=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
+bootstrap=$(CDPATH= cd -- "$1" && pwd -P)
+case "$2" in
+  /*) ;;
+  *) exit 2 ;;
+esac
+umask 077
+mkdir "$2"
+out=$(CDPATH= cd -- "$2" && pwd -P)
+
+sha256() {
+  digest=$(/usr/bin/shasum -a 256 < "$1") || return 1
+  printf '%s\n' "${digest%% *}"
+}
+
+stage_image() {
+  cp "$bootstrap/$1" "$out/$1"
+  if [ "$(sha256 "$out/$1")" != "$2" ]; then
+    printf '%s\n' "Amu image digest mismatch: $1" >&2
+    exit 2
+  fi
+  chmod 700 "$out/$1"
+  /usr/bin/codesign --verify --strict "$out/$1"
+}
+
+# Same Amu 87ec570aff47a0a21b4876fcda4fa9d4e3b934fb images as turn preflight.
+stage_image amu-cli.macho 016aaefcac44eff3408fb30283aa5ab1125fb0ff0298d56ea23df621d67fc837
+stage_image amu-full-root.macho 2cf49c2346437a9c3bd85f29cd72b7947d3280c98bed091ef99a552707d22370
+stage_image kotoba-packager-root.macho 7bf2c0c078550ff7d0e58474022d11b427eac0a9dafe6bdb15b3ea9947e281df
+
+cases="$out/cases.kotoba"
+rules="$out/rules.kotoba"
+cp "$repo/test/native/sform_loop_cases.kotoba" "$cases"
+cp "$repo/kotoba/itonami/sform_loop_rules.kotoba" "$rules"
+
+compile() {
+  lock="$out/$1.ksl"
+  printf 'KSL2\nentry %s\nmodule itonami.sform-loop-rules %s\nmodule sform-loop-cases %s\nfile %s %s\nfile %s %s\n' \
+    "$cases" "$rules" "$cases" "$(sha256 "$cases")" "$cases" "$(sha256 "$rules")" "$rules" > "$lock"
+  "$out/amu-cli.macho" compile "$cases" --source-lock "$lock" --runtime-profile amu-command -o "$out/$1"
+  /usr/bin/codesign --verify --strict "$out/$1"
+}
+
+compile sform-loop-cases
+/usr/bin/env -i "$out/sform-loop-cases"
+
+# The fixture must detect a notice that fires one millisecond too late.
+sed 's/(>= elapsed (- budget/(> elapsed (- budget/' "$rules" > "$out/mutated-rules.kotoba"
+cp "$out/mutated-rules.kotoba" "$rules"
+compile sform-loop-negative-control
+status=0
+/usr/bin/env -i "$out/sform-loop-negative-control" || status=$?
+if [ "$status" -ne 1 ]; then
+  printf '%s\n' "Expected wrap-up mutation to fail with exit 1, got $status" >&2
+  exit 1
+fi
+printf '%s\n' 'Pure S-Form loop cases passed and rejected the wrap-up mutation'

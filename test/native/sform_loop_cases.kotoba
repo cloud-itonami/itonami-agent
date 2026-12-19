@@ -1,0 +1,33 @@
+(ns sform-loop-cases
+  (:require [itonami.sform-loop-rules :as rules])
+  (:export [main]))
+
+(defn main [] :i64
+  (if (and
+        (rules/may-continue 1 2 100 100)
+        (not (rules/may-continue 2 2 100 100))
+        (not (rules/may-continue 1 2 101 100))
+        (rules/may-continue 1 2 101 0)
+        (rules/may-continue 1 2 101 -1)
+        (not (rules/wrap-up 100 0))
+        (not (rules/wrap-up 100 -1))
+        (not (rules/wrap-up 79 100))
+        (rules/wrap-up 80 100)
+        (not (rules/wrap-up 80 101))
+        (rules/wrap-up 81 101)
+        (not (rules/wrap-up 7378697629483820645 9223372036854775807))
+        (rules/wrap-up 7378697629483820646 9223372036854775807)
+        (not (rules/should-compact 79 100))
+        (rules/should-compact 80 100)
+        (not (rules/should-compact 80 101))
+        (rules/should-compact 81 101)
+        (not (rules/should-compact 100 0))
+        (rules/should-compact 7378697629483820646 9223372036854775807)
+        (not (rules/wrap-up-at-batch-end false -1 0 80 100))
+        (not (rules/wrap-up-at-batch-end false 2 2 80 100))
+        (not (rules/wrap-up-at-batch-end false 0 2 80 100))
+        (not (rules/wrap-up-at-batch-end false 1 2 79 100))
+        (rules/wrap-up-at-batch-end false 1 2 80 100)
+        (not (rules/wrap-up-at-batch-end true 1 2 100 100)))
+    0
+    1))

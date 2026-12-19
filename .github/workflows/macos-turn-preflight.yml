@@ -6,8 +6,11 @@ on:
       - "bin/itonami-agent"
       - "bin/build-macos-turn-preflight"
       - "bin/check-macos-turn-preflight"
+      - "bin/check-sform-loop-selfhost"
       - "itonami/profiles/awai-hiring-ops/itonami.edn"
       - "kotoba/agent_cli/turn_preflight.kotoba"
+      - "kotoba/itonami/sform_loop_rules.kotoba"
+      - "test/native/sform_loop_cases.kotoba"
       - ".github/workflows/macos-turn-preflight.yml"
   workflow_dispatch:
 
@@ -36,3 +39,5 @@ jobs:
           git -C "$amu" checkout --detach FETCH_HEAD
       - name: Build and exercise the native profile preflight
         run: bin/check-macos-turn-preflight "$RUNNER_TEMP/amu" "$RUNNER_TEMP/itonami-turn-preflight"
+      - name: Exercise isolated native S-Form loop rules
+        run: bin/check-sform-loop-selfhost "$RUNNER_TEMP/amu/seed/bootstrap/aarch64-macos" "$RUNNER_TEMP/itonami-sform-loop"
