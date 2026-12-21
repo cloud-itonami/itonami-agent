@@ -3,6 +3,7 @@ name: Itonami management receipt
 on:
   pull_request:
     paths:
+      - "kotoba/itonami/sform_loop_rules.kotoba"
       - "management/foundry-receipt/**"
       - ".github/workflows/foundry-receipt.yml"
 

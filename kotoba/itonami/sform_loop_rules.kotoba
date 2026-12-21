@@ -1,0 +1,29 @@
+;; Pure time and context rules adapted from Kanji's KOTOBA-1034 rev2 S-Form.
+;; loopRules CID: cidv1-sha256-e8ac0440cc8d7605d5e1edc717d93ff6e3f568715677a4467a3b4a0dfe6a4b66
+;; The caller supplies the clock, counts and wrap-up latch as values.
+(ns itonami.sform-loop-rules
+  (:export [turn-allowed budget-exhausted wrap-up may-continue
+            should-compact wrap-up-at-batch-end]))
+
+(defn turn-allowed [step-index :i64 max-turns :i64] :bool
+  (< step-index max-turns))
+
+(defn budget-exhausted [elapsed :i64 budget :i64] :bool
+  (and (< 0 budget) (< budget elapsed)))
+
+(defn wrap-up [elapsed :i64 budget :i64] :bool
+  ;; budget - floor(budget / 5) is ceil(4 * budget / 5), without i64 overflow.
+  (and (< 0 budget) (>= elapsed (- budget (quot budget 5)))))
+
+(defn may-continue [step-index :i64 max-turns :i64 elapsed :i64 budget :i64] :bool
+  (and (turn-allowed step-index max-turns) (not (budget-exhausted elapsed budget))))
+
+(defn should-compact [tokens :i64 max-context :i64] :bool
+  (and (< 0 max-context) (>= tokens (- max-context (quot max-context 5)))))
+
+(defn wrap-up-at-batch-end [injected :bool tool-index :i64 tool-count :i64
+                            elapsed :i64 budget :i64] :bool
+  (and (not injected)
+       (< 0 tool-count)
+       (= tool-index (- tool-count 1))
+       (wrap-up elapsed budget)))
