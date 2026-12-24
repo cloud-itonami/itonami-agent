@@ -32,3 +32,5 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Compile ontology.mts with @osdk/maker
         run: pnpm osdk:compile
+      # AWAI-3887: the COFOG coverage result still follows from the pinned map and outturn.
+      - run: node --test management/public-funds/cofog-coverage.test.mts
