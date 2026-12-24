@@ -4,13 +4,8 @@ name: otehon app
 # app in app/. It is not a Native gate, build, packaging or runtime path, and
 # it is not a required check.
 
+# Manual only: the checks run from .awai/ci.json on the Awai VM plane (AWAI-4466).
 on:
-  pull_request:
-    paths:
-      - "app/**"
-      - "otehon/src/**"
-      - "itonami/profiles/**"
-      - ".github/workflows/otehon-app.yml"
   workflow_dispatch:
 
 permissions:

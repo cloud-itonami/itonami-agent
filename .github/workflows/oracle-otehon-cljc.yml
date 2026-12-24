@@ -5,11 +5,8 @@ name: oracle otehon cljc
 # the shared cases. It is not a Native gate, build, packaging or runtime
 # path, nothing native depends on it, and it is not a required check.
 
+# Manual only: the checks run from .awai/ci.json on the Awai VM plane (AWAI-4466).
 on:
-  pull_request:
-    paths:
-      - "otehon/**"
-      - ".github/workflows/oracle-otehon-cljc.yml"
   workflow_dispatch:
 
 permissions:
