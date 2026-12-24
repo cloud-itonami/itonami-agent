@@ -26,6 +26,7 @@
             [itonami.agent.mcp :as mcp]
             [promesa.core :as p]
             ["node:child_process" :as cp]
+            ["node:crypto" :as crypto]
             ["node:sqlite" :as sqlite]))
 
 (deftest yaml-hermes-subset
@@ -463,6 +464,24 @@ plain: true
       (is (= "replayed nonce" (:error (p2p/open-envelope env {}))))
       (is (= "bad signature" (:error (p2p/open-envelope (assoc (p2p/sign-envelope node {"x" 1}) "payload" "{\"x\":2}") {}))))
       (is (str/starts-with? (:error (p2p/open-envelope (p2p/sign-envelope node {"x" 1}) {:trusted #{}})) "untrusted")))))
+
+(deftest envelopes-outside-the-time-window-are-refused
+  ;; AWAI-4169, ZB7-A-N1: the signature is good in every case, so only the
+  ;; freshness checks can refuse
+  (let [node (p2p/node-key)
+        open (fn [m]
+               (let [payload (h/json-str m)]
+                 (p2p/open-envelope {"payload" payload "did" (:did node)
+                                     "sig" (.toString (crypto/sign nil (js/Buffer.from payload) (:private node)) "base64")}
+                                    {})))
+        now (h/now-ms)]
+    (is (= 1 (get-in (open {"x" 1 "ts" (- now 60000) "nonce" "in-window"}) [:payload "x"])) "positive control")
+    (doseq [[label ts] {"old" (- now 130000) "future" (+ now 130000) "text" "soon" "numeric text" (str now) "null" nil "list" [now]}]
+      (is (= "stale envelope" (:error (open {"ts" ts "nonce" (str "n-" label)}))) label))
+    (is (= "stale envelope" (:error (open {"nonce" "no-ts"}))))
+    (is (= "stale envelope" (:error (open [1 2]))) "a payload that is no object")
+    (doseq [m [{"ts" now} {"ts" now "nonce" ""} {"ts" now "nonce" 7}]]
+      (is (= "missing nonce" (:error (open m)))))))
 
 (deftest base58-roundtrip
   (doseq [hex ["00" "0001" "ed01ff" "deadbeef00ff"]]
@@ -1432,6 +1451,88 @@ plain: true
                            nil)
                          (p/catch (fn [e] (is (nil? e) (str "oauth flow crashed: " (.-message e)))))
                          (p/finally (fn [_ _] (.close srv) (h/rm home) (done)))))))))))
+
+(deftest pkce-challenge-matches-rfc-7636
+  ;; appendix B of the RFC
+  (is (= "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+         (oauth/verify-challenge "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")))
+  (is (not= (oauth/verify-challenge "a") (oauth/verify-challenge "b"))))
+
+(deftest oauth-urls-must-be-https
+  ;; AWAI-4169, ZB7-A-N3
+  (doseq [u ["https://mcp.example/mcp" "http://127.0.0.1:1/mcp" "http://localhost:1/mcp" "http://[::1]:1/mcp"]]
+    (is (= u (oauth/secure-url! "MCP server" u))))
+  (doseq [u ["http://mcp.example/mcp" "http://127.0.0.1.example/mcp" "http://localhost@mcp.example/"
+             "ftp://localhost/" "file:///tmp/x" "javascript:1" "mcp.example/mcp" "" nil]]
+    (is (thrown? js/Error (oauth/secure-url! "MCP server" u)) (str u)))
+  (is (thrown? js/Error (oauth/auth-url {"authorization_endpoint" "http://mcp.example/authorize"} {} "" "" "" nil))))
+
+(defn- refusal [f]
+  (-> (js/Promise. (fn [ok _] (ok (f))))
+      (.then (fn [_] nil) (fn [e] (.-message e)))))
+
+(deftest oauth-refuses-plain-http-endpoints
+  ;; a loopback server hands out metadata that names a remote http endpoint
+  (async done
+    (let [home (h/join (h/tmp-dir) (str "oauth-http-" (h/random-hex 4)))
+          metadata (atom {})
+          paths (atom [])
+          srv (.createServer http (fn [req res]
+                                    (swap! paths conj (.-url req))
+                                    (.writeHead res 200 #js {"Content-Type" "application/json"})
+                                    (.end res (h/json-str @metadata))))
+          login (fn [url] (refusal #(oauth/login! home "s" url {:open-url (fn [_] nil)})))]
+      (.listen srv 0 "127.0.0.1"
+               (fn []
+                 (let [url (str "http://127.0.0.1:" (.-port (.address srv)) "/mcp")
+                       naming (fn [k]
+                                (reset! metadata {k "http://mcp.invalid/x"})
+                                (reset! paths [])
+                                (-> (login url) (.then (fn [message] [message @paths]))))]
+                   (-> (p/let [plain (login "http://mcp.invalid/mcp")
+                               a (naming "registration_endpoint")
+                               b (naming "token_endpoint")
+                               c (naming "authorization_endpoint")
+                               d (naming "device_authorization_endpoint")]
+                         (is (= "OAuth MCP server must use HTTPS" plain))
+                         (doseq [[label [message seen]] {"registration" a "token" b "authorization" c "device authorization" d}]
+                           (is (= (str "OAuth " label " endpoint must use HTTPS") message))
+                           (is (= ["/.well-known/oauth-authorization-server"] seen) "stopped before the registration"))
+                         (is (not (h/exists? (h/join home "mcp-tokens" "s.json")))))
+                       (p/catch (fn [e] (is (nil? e) (.-message e))))
+                       (p/finally (fn [_ _] (.close srv) (h/rm home) (done))))))))))
+
+(deftest oauth-does-not-follow-redirects
+  ;; a 307 would repeat the code and the verifier to an unchecked address
+  (async done
+    (let [paths (atom [])
+          srv (.createServer http (fn [req res]
+                                    (swap! paths conj (.-url req))
+                                    (.writeHead res 307 #js {"Location" "/elsewhere"})
+                                    (.end res)))]
+      (.listen srv 0 "127.0.0.1"
+               (fn []
+                 (let [base (str "http://127.0.0.1:" (.-port (.address srv)))]
+                   (-> (p/let [message (refusal #(oauth/register-client! {"registration_endpoint" (str base "/register")} [base]))]
+                         (is (some? message))
+                         (is (= ["/register"] @paths)))
+                       (p/catch (fn [e] (is (nil? e) (.-message e))))
+                       (p/finally (fn [_ _] (.close srv) (done))))))))))
+
+(deftest mcp-client-keeps-tokens-off-plain-http
+  ;; a fresh cached token must not be sent to a remote server without TLS
+  (let [home (h/join (h/tmp-dir) (str "mcp-http-" (h/random-hex 4)))
+        run (fn [url]
+              (let [r (cp/spawnSync "node" #js ["src/itonami/agent/mcp_http_client.mjs"]
+                                    #js {:encoding "utf8" :timeout 20000
+                                         :input (h/json-str {"auth" "oauth" "server" "s" "home" home "url" url
+                                                             "timeout_ms" 2000 "headers" {}})})]
+                (str (.-stdout r) (.-stderr r))))]
+    (h/spit (h/join home "mcp-tokens" "s.json")
+             (h/json-str {"access_token" "test-token" "expires_at" (+ 3600 (/ (h/now-ms) 1000))}))
+    (is (str/includes? (run "http://mcp.invalid/mcp") "MCP server with OAuth must use HTTPS"))
+    (is (not (str/includes? (run "http://127.0.0.1:9/mcp") "must use HTTPS")) "this machine is allowed")
+    (h/rm home)))
 
 (deftest cloud-provider-resolution
   ;; Hermes agent/browser_registry._resolve: explicit wins regardless of
