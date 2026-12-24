@@ -1,0 +1,32 @@
+{
+  "schema": "awai-repo-ci.v1",
+  "image": "awai-ci-native:20261224",
+  "jobs": [
+    {
+      "id": "cron-store",
+      "install": [
+        "pin() { d=.awai-ci/src/$1.git; test ${#2} = 40; git init -q --bare $d; git -C $d config uploadpack.allowFilter true; git -C $d config uploadpack.allowAnySHA1InWant true; git -C $d remote add origin https://github.com/kotoba-lang/$1.git; git -C $d fetch -q --depth=1 --filter=blob:none origin $2:refs/heads/pin; shift 2; git -C $d archive pin \"$@\" > /dev/null; }; pin amu \"$(sed -n 's/^AMU_COMMIT = \"\\(.*\\)\"$/\\1/p' bin/check-cron-store-linux-native.py)\" seed bin/amu-linux-x86_64; pin kotoba \"$(sed -n 's/^KOTOBA_COMMIT = \"\\(.*\\)\"$/\\1/p' bin/check-cron-store-linux-native.py)\" lib"
+      ],
+      "steps": [
+        {
+          "id": "cron-store",
+          "run": "python3 bin/check-cron-store-linux-native.py --output /tmp/cron-store --amu-url file:///w/.awai-ci/src/amu.git --kotoba-url file:///w/.awai-ci/src/kotoba.git",
+          "timeoutSec": 1800
+        }
+      ]
+    },
+    {
+      "id": "notepad-guest",
+      "install": [
+        "pin() { d=.awai-ci/src/$1.git; test ${#2} = 40; git init -q --bare $d; git -C $d config uploadpack.allowFilter true; git -C $d config uploadpack.allowAnySHA1InWant true; git -C $d remote add origin https://github.com/kotoba-lang/$1.git; git -C $d fetch -q --depth=1 --filter=blob:none origin $2:refs/heads/pin; shift 2; git -C $d archive pin \"$@\" > /dev/null; }; pin amu \"$(sed -n 's/^AMU_COMMIT = \"\\(.*\\)\"$/\\1/p' bin/check-notepad-guest-linux-native.py)\" seed bin/amu-linux-x86_64"
+      ],
+      "steps": [
+        {
+          "id": "notepad-guest",
+          "run": "python3 bin/check-notepad-guest-linux-native.py --output /tmp/notepad-guest --amu-url file:///w/.awai-ci/src/amu.git",
+          "timeoutSec": 1800
+        }
+      ]
+    }
+  ]
+}
