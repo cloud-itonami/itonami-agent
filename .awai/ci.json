@@ -27,6 +27,54 @@
           "timeoutSec": 1800
         }
       ]
+    },
+    {
+      "id": "otehon-app",
+      "workdir": "app",
+      "memoryMiB": 4096,
+      "install": [
+        "npm ci",
+        "mkdir -p /w/.awai-ci/bin && curl -fsSL --proto =https --retry 3 -o /tmp/deps.zip https://github.com/borkdude/deps.clj/releases/download/v1.12.8.1686/deps.clj-1.12.8.1686-linux-amd64.zip && echo '19c6afa362edd5d26207527b08236a8445a656fbfca86defddcba7a3bf45f4e3  /tmp/deps.zip' | sha256sum -c - && unzip -q /tmp/deps.zip -d /tmp/deps && install -m 755 /tmp/deps/deps /w/.awai-ci/bin/clojure",
+        "mkdir -p /awai-store/clj-config && echo '{:mvn/local-repo \"/awai-store/m2\"}' > /awai-store/clj-config/deps.edn && echo 'export PATH=/w/.awai-ci/bin:$PATH CLJ_CONFIG=/awai-store/clj-config DEPS_CLJ_TOOLS_DIR=/awai-store/clj-tools GITLIBS=/awai-store/gitlibs' > /w/.awai-ci/clojure.env",
+        ". /w/.awai-ci/clojure.env; clojure -P -M:test; clojure -P -M"
+      ],
+      "steps": [
+        {
+          "id": "test",
+          "run": ". /w/.awai-ci/clojure.env; npm test"
+        },
+        {
+          "id": "build",
+          "run": ". /w/.awai-ci/clojure.env; npm run build"
+        }
+      ]
+    },
+    {
+      "id": "oracle-otehon-cljc",
+      "tier": "main",
+      "memoryMiB": 4096,
+      "install": [
+        "mkdir -p .awai-ci/bin && curl -fsSL --proto =https --retry 3 -o /tmp/bb.tgz https://github.com/babashka/babashka/releases/download/v1.12.218/babashka-1.12.218-linux-amd64-static.tar.gz && echo '7bd028cc794732ffde3da31ce4379840893c8e54f1046f92a8dfc4f4b3cddaf8  /tmp/bb.tgz' | sha256sum -c - && tar -xzf /tmp/bb.tgz -C .awai-ci/bin bb",
+        "npm install --prefix .awai-ci/nbb --no-fund --no-audit nbb@1.4.208",
+        "mkdir -p .awai-ci/deb && curl -fsSL --proto =https --retry 3 -o /tmp/x.deb 'https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/s/sqlite3/sqlite3_3.46.1-7+deb13u2_amd64.deb' && echo '877b00bd5ab6a3792fdffebd4aeebe0b8178df3c21f0e06f6a3c5186f7a799d9  /tmp/x.deb' | sha256sum -c - && dpkg-deb -x /tmp/x.deb .awai-ci/deb && curl -fsSL --proto =https --retry 3 -o /tmp/x.deb 'https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/s/sqlite3/libsqlite3-0_3.46.1-7+deb13u2_amd64.deb' && echo '0a459adaffd901109f7811ab65f58e7a957b4907d05539cf3d1184efdcde0468  /tmp/x.deb' | sha256sum -c - && dpkg-deb -x /tmp/x.deb .awai-ci/deb && printf '#!/bin/sh\nLD_LIBRARY_PATH=/w/.awai-ci/deb/usr/lib/x86_64-linux-gnu exec /w/.awai-ci/deb/usr/bin/sqlite3 \"$@\"\n' > .awai-ci/bin/sqlite3 && chmod +x .awai-ci/bin/sqlite3 && .awai-ci/bin/sqlite3 --version"
+      ],
+      "steps": [
+        {
+          "id": "basilisp-loads-the-cli",
+          "run": "export PATH=/w/.awai-ci/bin:$PATH; otehon/bin/itonami-otehon basilisp check otehon/test/fixtures/itonami-ok",
+          "timeoutSec": 1800
+        },
+        {
+          "id": "bb-negative-controls",
+          "run": "export PATH=/w/.awai-ci/bin:$PATH; for t in muse conversation peer_talk occurrence etcd recurring recurring_host job_contract job_host original_host mail_host physics physics_host physics_material toc_dbr; do echo \"== $t\"; bb -cp otehon/src otehon/test/${t}_test.clj; done",
+          "timeoutSec": 1800
+        },
+        {
+          "id": "shared-cases-on-every-runner",
+          "run": "export PATH=/w/.awai-ci/bin:/w/.awai-ci/nbb/node_modules/.bin:$PATH; bb --version; nbb --version; basilisp version; python3 --version; node --version; otehon/bin/run-shared-cases basilisp bb nbb",
+          "timeoutSec": 3600
+        }
+      ]
     }
   ]
 }
