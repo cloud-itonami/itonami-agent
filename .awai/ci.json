@@ -61,7 +61,7 @@
       "steps": [
         {
           "id": "basilisp-loads-the-cli",
-          "run": "export PATH=/w/.awai-ci/bin:$PATH; otehon/bin/itonami-otehon basilisp check otehon/test/fixtures/itonami-ok",
+          "run": "export PATH=/w/.awai-ci/bin:$PATH PYTHONPYCACHEPREFIX=/tmp/pyc; otehon/bin/itonami-otehon basilisp check otehon/test/fixtures/itonami-ok",
           "timeoutSec": 1800
         },
         {
@@ -71,7 +71,7 @@
         },
         {
           "id": "shared-cases-on-every-runner",
-          "run": "export PATH=/w/.awai-ci/bin:/w/.awai-ci/nbb/node_modules/.bin:$PATH; bb --version; nbb --version; basilisp version; python3 --version; node --version; otehon/bin/run-shared-cases basilisp bb nbb",
+          "run": "export PATH=/w/.awai-ci/bin:/w/.awai-ci/nbb/node_modules/.bin:$PATH PYTHONPYCACHEPREFIX=/tmp/pyc; bb --version; nbb --version; basilisp version; python3 --version; node --version; otehon/bin/run-shared-cases basilisp bb nbb",
           "timeoutSec": 3600
         }
       ]
