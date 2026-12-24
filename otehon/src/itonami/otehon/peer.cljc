@@ -202,9 +202,13 @@
     {:error "bad signature"}
     :else
     (let [pl (hio/parse-json (str payload))
-          age (let [d (- ((or now-ms hio/now-ms)) (get pl "ts" 0))] (if (neg? d) (- d) d))]
+          ts (when (map? pl) (get pl "ts"))
+          nonce (when (map? pl) (get pl "nonce"))
+          age (when (number? ts)
+                (let [d (- ((or now-ms hio/now-ms)) ts)] (if (neg? d) (- d) d)))]
       (cond
-        (> age 120000) {:error "stale envelope"}
+        (not (and age (<= age 120000))) {:error "stale envelope"}
+        (not (and (string? nonce) (seq nonce))) {:error "missing nonce"}
         (contains? @nonces (get pl "nonce")) {:error "replayed nonce"}
         (and trusted (not (contains? trusted did))) {:error (str "untrusted peer " did)}
         :else

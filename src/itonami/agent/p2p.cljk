@@ -117,9 +117,10 @@
       {:error "bad signature"}
       :else
       (let [pl (h/json-parse payload)
-            age (js/Math.abs (- (h/now-ms) (get pl "ts" 0)))]
+            {:strs [ts nonce]} pl]
         (cond
-          (> age 120000) {:error "stale envelope"}
+          (not (and (js/Number.isFinite ts) (<= (js/Math.abs (- (h/now-ms) ts)) 120000))) {:error "stale envelope"}
+          (not (and (string? nonce) (seq nonce))) {:error "missing nonce"}
           (contains? @seen-nonces (get pl "nonce")) {:error "replayed nonce"}
           (and trusted (not (contains? trusted did))) {:error (str "untrusted peer " did)}
           :else (do (swap! seen-nonces (fn [m] (into {} (filter #(< (- (h/now-ms) (val %)) 300000)) (assoc m (get pl "nonce") (h/now-ms)))))

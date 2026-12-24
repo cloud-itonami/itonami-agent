@@ -61,17 +61,19 @@ function acquireRefreshLock(lockPath, timeoutMs = 60_000) {
   throw new Error("OAuth refresh lock timed out");
 }
 
-function assertSafeTokenEndpoint(endpoint) {
+// http is allowed only to this machine, for local tests.
+function assertSecure(what, endpoint) {
   const url = new URL(endpoint);
-  const local = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
-    throw new Error("OAuth token endpoint must use HTTPS");
+    throw new Error(`${what} must use HTTPS`);
   }
   return url.toString();
 }
 
 async function oauthHeaders() {
   if (request.auth !== "oauth") return {};
+  assertSecure("MCP server with OAuth", request.url);
   const safeName = String(request.server || "").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128) || "default";
   const tokenPath = path.join(request.home, "mcp-tokens", `${safeName}.json`);
   const clientPath = path.join(request.home, "mcp-tokens", `${safeName}.client.json`);
@@ -90,7 +92,7 @@ async function oauthHeaders() {
     if (!meta?.issuer || !meta?.token_endpoint || !tokens.hermes_issuer || tokens.hermes_issuer !== meta.issuer) {
       throw new Error("OAuth issuer metadata does not match the cached refresh token");
     }
-    const endpoint = assertSafeTokenEndpoint(meta.token_endpoint);
+    const endpoint = assertSecure("OAuth token endpoint", meta.token_endpoint);
     const clientId = request.oauth?.client_id || client?.client_id;
     const clientSecret = request.oauth?.client_secret || client?.client_secret;
     if (!clientId) throw new Error("OAuth client registration is missing");

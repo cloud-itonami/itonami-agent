@@ -22,7 +22,7 @@
 (defn verify-challenge
   "The S256 challenge of a verifier (RFC 7636)."
   [verifier]
-  (b64url (crypto/createHash "sha256" (str verifier))))
+  (b64url (.digest (.update (crypto/createHash "sha256") (str verifier)))))
 
 (defn pkce
   "RFC 7636: a verifier (43-128 chars) and its S256 challenge."
@@ -30,6 +30,25 @@
   (let [verifier (b64url (crypto/randomBytes 48))
         challenge (verify-challenge verifier)]
     {"code_verifier" verifier "code_challenge" challenge "code_challenge_method" "S256"}))
+
+;; ---------------------------------------------------------------- transport
+
+(defn secure-url!
+  "The URL, when codes and tokens may travel to it: https, or http to this
+  machine (the local test exception). Throws for everything else."
+  [what url]
+  (let [u (try (js/URL. (str url)) (catch :default _ nil))]
+    (when-not (and u (or (= "https:" (.-protocol u))
+                         (and (= "http:" (.-protocol u))
+                              (contains? #{"127.0.0.1" "localhost" "[::1]"} (.-hostname u)))))
+      (throw (js/Error. (str "OAuth " what " must use HTTPS"))))
+    (str url)))
+
+(defn- fetch!
+  "fetch to a checked endpoint. A redirect is an error: it would carry the
+  request to an address nobody checked."
+  [what url opts]
+  (js/fetch (secure-url! what url) (js/Object.assign #js {:redirect "error"} opts)))
 
 ;; ---------------------------------------------------------------- discovery
 
@@ -40,19 +59,23 @@
 (defn discover!
   "OAuth metadata for an MCP server URL: the well-known
   oauth-authorization-server document, then the MCP-spec fallback of
-  /token and /register on the MCP host (Hermes mcp_oauth_provider)."
+  /token and /register on the MCP host (Hermes mcp_oauth_provider). Throws
+  unless the server and every endpoint it names pass secure-url!."
   [server-url]
-  (let [origin (origin-of server-url)]
+  (let [origin (origin-of (secure-url! "MCP server" server-url))]
     (-> (js/fetch (str origin "/.well-known/oauth-authorization-server"))
         (.then (fn [r] (if (.-ok r) (.json r) nil)))
         (.catch (fn [_] nil))
         (.then (fn [doc]
-                 (let [m (js->clj (or doc #js {}))]
-                   {"issuer" (or (get m "issuer") origin)
-                    "authorization_endpoint" (get m "authorization_endpoint" (str origin "/authorize"))
-                    "token_endpoint" (or (get m "token_endpoint") (str origin "/token"))
-                    "registration_endpoint" (or (get m "registration_endpoint") (str origin "/register"))
-                    "device_authorization_endpoint" (get m "device_authorization_endpoint")}))))))
+                 (let [m (js->clj (or doc #js {}))
+                       meta {"issuer" (or (get m "issuer") origin)
+                             "authorization_endpoint" (get m "authorization_endpoint" (str origin "/authorize"))
+                             "token_endpoint" (or (get m "token_endpoint") (str origin "/token"))
+                             "registration_endpoint" (or (get m "registration_endpoint") (str origin "/register"))
+                             "device_authorization_endpoint" (get m "device_authorization_endpoint")}]
+                   (doseq [[k v] meta :when (and v (str/ends-with? k "_endpoint"))]
+                     (secure-url! (str/replace k "_" " ") v))
+                   meta))))))
 
 ;; ---------------------------------------------------------------- registration
 
@@ -61,7 +84,7 @@
   endpoint — never a fabricated {origin}/register guess when the metadata
   names a different one (Hermes #78190)."
   [meta redirect-uris]
-  (-> (js/fetch (str (get meta "registration_endpoint"))
+  (-> (fetch! "registration endpoint" (get meta "registration_endpoint")
                 #js {:method "POST"
                      :headers #js {"Content-Type" "application/json"}
                      :body (h/json-str {"client_name" "itonami-agent"
@@ -111,7 +134,7 @@
         headers (cond-> {"Content-Type" "application/x-www-form-urlencoded"}
                   (and (= "client_secret_basic" method) secret)
                   (assoc "Authorization" (str "Basic " (.toString (js/Buffer.from (str (get client "client_id") ":" secret)) "base64"))))]
-    (-> (js/fetch (str (get meta "token_endpoint"))
+    (-> (fetch! "token endpoint" (get meta "token_endpoint")
                   #js {:method "POST"
                        :headers (clj->js headers)
                        :body (str (js/URLSearchParams. (clj->js body)))})
@@ -149,7 +172,7 @@
 (defn auth-url
   "The authorization URL the user visits."
   [meta client redirect-uri challenge state scope]
-  (let [u (js/URL. (str (get meta "authorization_endpoint")))]
+  (let [u (js/URL. (secure-url! "authorization endpoint" (get meta "authorization_endpoint")))]
     (doseq [[k v] (cond-> {"response_type" "code"
                            "client_id" (str (get client "client_id"))
                            "redirect_uri" redirect-uri
@@ -190,7 +213,7 @@
   "RFC 8628 device authorization request. Resolves
   {device_code user_code verification_uri [verification_uri_complete] interval}."
   [meta client scope]
-  (-> (js/fetch (str (get meta "device_authorization_endpoint"))
+  (-> (fetch! "device authorization endpoint" (get meta "device_authorization_endpoint")
                 #js {:method "POST"
                      :headers #js {"Content-Type" "application/x-www-form-urlencoded"}
                      :body (str (js/URLSearchParams. (clj->js (cond-> {"client_id" (str (get client "client_id"))}
@@ -202,7 +225,7 @@
   [meta client device-code interval attempt]
   (if (> attempt 120)
     (p/rejected (js/Error. "device login timed out waiting for authorization"))
-    (-> (js/fetch (str (get meta "token_endpoint"))
+    (-> (fetch! "token endpoint" (get meta "token_endpoint")
                   #js {:method "POST"
                        :headers #js {"Content-Type" "application/x-www-form-urlencoded"}
                        :body (str (js/URLSearchParams. #js {"grant_type" "urn:ietf:params:oauth:grant-type:device_code"
