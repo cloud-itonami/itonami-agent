@@ -207,6 +207,7 @@
            (sequential? (get v "hourly")))
     {:observed-at (get v "observedAt")
      :generated-at (get v "generatedAt")
+     :unread (get v "unreadReceipts" 0)
      :hourly (vec (keep valid-hour-pair (get v "hourly")))
      :flow-metrics (get v "flowMetrics")
      :bots (into {} (for [[k b] (get v "bots") :when (bot-key k)]
@@ -217,6 +218,8 @@
                                     :usage (get b "usage")
                                     :deliveries (vec (get b "deliveries"))
                                     :run-durations (vec (get b "runDurations"))
+                                    :read-at (get b "readAt")
+                                    :outcomes (get b "outcomes")
                                     :flow-metrics (get b "flowMetrics")}]))}
     {:error "not an itonami.autonomy-snapshot.v1"}))
 
@@ -261,6 +264,8 @@
      :usage (:usage a)
      :deliveries (:deliveries a [])
      :run-durations (:run-durations a [])
+     :read-at (:read-at a)
+     :outcomes (:outcomes a)
      :flow-metrics (or (:flow-metrics a) (:flow-metrics bot))
      :next (next-take mine)}))
 
