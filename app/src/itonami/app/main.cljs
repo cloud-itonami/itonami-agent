@@ -52,7 +52,9 @@
          :items-source nil
          :items-q ""
          :items-status :all
-         :item-selected nil}))
+         :item-selected nil
+         ;; Language of the Autonomy view: :ja or :en.
+         :lang (if (str/starts-with? (str (some-> js/globalThis .-navigator .-language)) "ja") :ja :en)}))
 
 ;; ------------------------------------------------------------ dom helpers
 
@@ -338,16 +340,44 @@
 
 (defn- now-ms [] (.now js/Date))
 
+(def ^:private texts
+  {:just-now {:en "just now" :ja "たった今"}
+   :lt-1h {:en "<1 h ago" :ja "1 時間以内"}
+   :h-ago {:en " h ago" :ja " 時間前"}
+   :d-ago {:en " days ago" :ja " 日前"}
+   :active {:en "Active" :ja "稼働中"} :stale {:en "Stale" :ja "古い"}
+   :scheduled {:en "Scheduled" :ja "予定のみ"} :held {:en "Held" :ja "保留"} :unknown {:en "Unknown" :ja "不明"}
+   :welcome {:en "See how far the bots get on their own. Import the organization (Soshiki or the fleet catalog), a Dandori board export and an activity snapshot. Files stay on this device."
+             :ja "bot がどこまで自分で進めるかを見ます。組織（Soshiki または fleet catalog）、Dandori の board と実行の snapshot を取り込んでください。ファイルはこの端末から出ません。"}
+   :fleet {:en "Fleet autonomy" :ja "bot の自律稼働"}
+   :last-obs {:en "Last observation " :ja "最後の観測 "}
+   :nothing-newer {:en "). Nothing newer has been recorded, so no bot is shown as active now." :ja "）。これより新しい記録がないため、稼働中の bot は表示しません。"}
+   :observed {:en "Observed " :ja "観測 "}
+   :registered {:en "Registered" :ja "登録"} :verified {:en "Schedule verified" :ja "予定を確認済み"}
+   :not-proof {:en "not proof of running" :ja "稼働の証明ではない"}
+   :ran {:en "Ran at least once" :ja "1 回以上実行"} :from-receipts {:en "from receipts" :ja "receipt から"}
+   :active-24 {:en "Active (24 h)" :ja "稼働中（24 時間）"} :board {:en "Board" :ja "Board"}
+   :bots {:en "Bots" :ja "bot"} :bots-circle {:en "Bots in this circle" :ja "この circle の bot"}
+   :runs {:en " runs · last " :ja " 回実行 · 最終 "} :running {:en "running" :ja "実行中"}
+   :read {:en "input read " :ja "入力の読み取り "} :read-none {:en "input read time not measured" :ja "入力の読み取り時刻は未計測"}
+   :tokens-none {:en "tokens not measured" :ja "トークン数は未計測"}
+   :calls {:en " calls · " :ja " 回 · "} :in {:en " in" :ja " トークン"}
+   :per-hour {:en "Fleet receipts per hour, " :ja "1 時間ごとの receipt 数、"}
+   :unread {:en " receipts could not be read and are not counted." :ja " 件の receipt は読めないため数えていません。"}
+   :lang {:en "日本語" :ja "English"}})
+
+(defn- tr [k] (get-in texts [k (:lang @state :en)] (get-in texts [k :en])))
+
 (defn- ago [ms]
   (when ms
     (let [d (- (now-ms) ms) h (quot d autonomy/hour)]
-      (cond (< d 0) "just now" (< h 1) "<1 h ago" (< h 48) (str h " h ago") :else (str (quot h 24) " days ago")))))
+      (cond (< d 0) (tr :just-now) (< h 1) (tr :lt-1h) (< h 48) (str h (tr :h-ago)) :else (str (quot h 24) (tr :d-ago))))))
 
 (defn- iso-min [ms]
   (when (and (number? ms) (js/isFinite ms))
     (subs (.toISOString (js/Date. ms)) 0 16)))
 
-(def state-labels {:active "Active" :stale "Stale" :scheduled "Scheduled" :held "Held" :unknown "Unknown"})
+(defn- state-labels [k] (tr k))
 
 (defn- read-file! [file]
   (-> (.text file)
@@ -424,11 +454,18 @@
               (doto (el :span {:class "bar" :title (str (iso-min h) "Z · " n " runs")})
                 (-> .-style (.setProperty "--v" (str (/ n mx)))))))
         (el :figcaption {:class "row-sub"}
-            (str "Fleet receipts per hour, " (iso-min (first (first w))) " → " (iso-min (first (last w))) " UTC")))))
+            (str (tr :per-hour) (iso-min (first (first w))) " → " (iso-min (first (last w))) " UTC")))))
 
 (defn- usage-text [u]
   (when (map? u)
-    (str (get u "calls" 0) " calls · " (get u "inputTokens" 0) " in")))
+    (str (get u "calls" 0) (tr :calls) (get u "inputTokens" 0) (tr :in))))
+
+(defn- read-text
+  "When the run last read its input. Only bot-run snapshots carry outcomes,
+  so the 'not measured' wording appears only for them."
+  [st]
+  (cond (string? (:read-at st)) (str (tr :read) (subs (:read-at st) 0 (min 16 (count (:read-at st)))) "Z")
+        (map? (:outcomes st)) (tr :read-none)))
 
 (defn- delivery-text [d]
   (when (map? d)
@@ -446,10 +483,14 @@
           (el :span {:class (str "state " (name (:state st)))} (state-labels (:state st))))
       (el :div {:class "bot-card-facts row-sub"}
           (str/join " · " (remove nil?
-                                  [(if (:last-at st) (str (:runs st) " runs · last " (ago (:last-at st)))
+                                  [(if (:last-at st) (str (:runs st) (tr :runs) (ago (:last-at st)))
                                        (str (:jobs b) " jobs · " (or (:schedule-state b) "no schedule")))
-                                   (when (:running st) "running")
-                                   (usage-text (:usage st))
+                                   (when (:running st) (tr :running))
+                                   (when (map? (:outcomes st))
+                                     (str/join " " (for [[k n] (:outcomes st)] (str k " " n))))
+                                   (read-text st)
+                                   (or (usage-text (:usage st))
+                                       (when (map? (:outcomes st)) (tr :tokens-none)))
                                    (when (seq (:issues st)) (str "Linear " (str/join ", " (take 3 (:issues st)))
                                                                  (when (> (count (:issues st)) 3) "…")))
                                    (when (seq (:board st))
@@ -468,7 +509,7 @@
     (if-not (or org activity)
       (el :div {:class "welcome"}
           (el :h2 {} "Autonomy")
-          (el :p {:class "muted"} "See how far the bots get on their own. Import the organization (Soshiki or the fleet catalog), a Dandori board export and an activity snapshot. Files stay on this device.")
+          (el :p {:class "muted"} (tr :welcome))
           (import-button))
       (let [c (first (filter #(= circle (:id %)) (:circles org)))
             scope (if c (update org :bots (fn [bs] (filterv #(= circle (:circle %)) bs))) org)
@@ -478,7 +519,9 @@
                       (map (fn [b] [b (autonomy/bot-status b activity issues now)]))
                       (sort-by (fn [[b st]] [(.indexOf (to-array autonomy/state-order) (:state st)) (- (or (:last-at st) 0)) (:name b)])))]
         (el :div {:class "autonomy"}
-            (el :h2 {} (if c (:name c) "Fleet autonomy"))
+            (el :button {:class "btn small" :type "button" :lang (if (= :ja (:lang @state)) "en" "ja")
+                         :on-click #(set-state! update :lang (fn [l] (if (= l :ja) :en :ja)))} (tr :lang))
+            (el :h2 {} (if c (:name c) (tr :fleet)))
             (when (:purpose c) (el :p {:class "muted"} (:purpose c)))
             (when-let [o (:observed-at activity)]
               (when (string? o)
@@ -487,20 +530,22 @@
                   (when-not (js/isNaN t)
                     (el :p {:class (str "banner " (if (> (- now t) autonomy/stale-after) "warn" "ok"))}
                         (if (> (- now t) autonomy/stale-after)
-                          (str "Last observation " label "Z (" (ago t) "). Nothing newer has been recorded, so no bot is shown as active now.")
-                          (str "Observed " label "Z (" (ago t) ").")))))))
+                          (str (tr :last-obs) label "Z (" (ago t) (tr :nothing-newer))
+                          (str (tr :observed) label "Z (" (ago t) ").")))))))
+            (when (pos? (:unread activity 0))
+              (el :p {:class "banner warn"} (str (:unread activity) (tr :unread))))
             (when sm
               (el :div {:class "tiles"}
-                  (tile "Registered" (:registered sm) nil)
-                  (tile "Schedule verified" (:verified sm) "not proof of running")
-                  (tile "Ran at least once" (:ran sm) "from receipts")
-                  (tile "Active (24 h)" (:active sm) nil)
+                  (tile (tr :registered) (:registered sm) nil)
+                  (tile (tr :verified) (:verified sm) (tr :not-proof))
+                  (tile (tr :ran) (:ran sm) (tr :from-receipts))
+                  (tile (tr :active-24) (:active sm) nil)
                   (when-not c
-                    (tile "Board" (count issues) (when (seq (:board sm)) (str (get (:board sm) "started" 0) " started · " (get (:board sm) "completed" 0) " done"))))))
+                    (tile (tr :board) (count issues) (when (seq (:board sm)) (str (get (:board sm) "started" 0) " started · " (get (:board sm) "completed" 0) " done"))))))
             (when (seq (:hourly activity)) (hourly-chart activity))
             (when org
               (list
-               (el :h3 {} (str (if c "Bots in this circle" "Bots") " (" (count bots) ")"))
+               (el :h3 {} (str (tr (if c :bots-circle :bots)) " (" (count bots) ")"))
                (el :ul {:class "bot-cards"} (for [[b st] (take 120 bots)] (bot-card b st)))
                (when (> (count bots) 120) (el :p {:class "row-sub"} "Showing 120. Pick a circle in Org to narrow.")))))))))
 
