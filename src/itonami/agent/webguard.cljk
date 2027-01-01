@@ -72,9 +72,12 @@
         (= gs [0 0 0 0 0 0 0 1])                                  ; ::1
         (and (every? zero? [a b c d e]) (= f 0xffff) (v4-blocked? (groups->v4 g h)))  ; v4-mapped
         (and (every? zero? [a b c d e f]) (v4-blocked? (groups->v4 g h)))             ; v4-compatible
+        (and (every? zero? [a b c d f]) (= e 0xffff) (v4-blocked? (groups->v4 g h)))  ; v4-translated
         (and (= a 0x64) (= b 0xff9b) (v4-blocked? (groups->v4 g h)))                  ; NAT64
+        (and (= a 0x2002) (v4-blocked? (groups->v4 b c)))         ; 6to4
+        (and (= a 0x100) (every? zero? [b c d]))                  ; discard
         (= 0xfc00 (bit-and a 0xfe00))                             ; unique local
-        (= 0xfe80 (bit-and a 0xffc0))                             ; link-local
+        (<= 0xfe80 a 0xfeff)                                      ; link-local, old site-local
         (= 0xff00 (bit-and a 0xff00))                             ; multicast
         (and (= a 0x2001) (= b 0x0db8)))))                        ; documentation
 
