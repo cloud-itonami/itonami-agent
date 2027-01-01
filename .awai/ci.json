@@ -50,6 +50,16 @@
       ]
     },
     {
+      "id": "private-host",
+      "image": "awai-ci-clj24:20261217",
+      "steps": [
+        {
+          "id": "private-host",
+          "run": "bb -cp otehon/src test/private_host_portable.cljc && KBB_NO_STDLIB=1 kbb --backend sci --config /dev/null --classpath src:otehon/src test/private_host_portable.cljc"
+        }
+      ]
+    },
+    {
       "id": "oracle-otehon-cljc",
       "tier": "main",
       "memoryMiB": 4096,

@@ -83,9 +83,12 @@
         (= gs [0 0 0 0 0 0 0 1])
         (and (every? zero? [a b c d e]) (= f 0xffff) (v4-blocked? (groups->v4 g h)))
         (and (every? zero? [a b c d e f]) (v4-blocked? (groups->v4 g h)))
+        (and (every? zero? [a b c d f]) (= e 0xffff) (v4-blocked? (groups->v4 g h)))
         (and (= a 0x64) (= b 0xff9b) (v4-blocked? (groups->v4 g h)))
+        (and (= a 0x2002) (v4-blocked? (groups->v4 b c)))
+        (and (= a 0x100) (every? zero? [b c d]))
         (= 0xfc00 (bit-and a 0xfe00))
-        (= 0xfe80 (bit-and a 0xffc0))
+        (<= 0xfe80 a 0xfeff)
         (= 0xff00 (bit-and a 0xff00))
         (and (= a 0x2001) (= b 0x0db8)))))
 
